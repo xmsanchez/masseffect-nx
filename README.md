@@ -215,6 +215,7 @@ contains no assets or program code from the original game; you must provide your
 game files are prepared from it on your own computer. Lossless Scaling's `Lossless.dll` is not included either: frame
 generation uses your own copy.
 
-Copyright (c) 2026 NebadasSwifty. Source code is provided under the GPL-3.0 License (see [LICENSE](LICENSE)), which the
+Copyright (c) 2026 xmsanchez (Android port), based on masseffect-nx, Copyright (c) 2026 NebadasSwifty
+(original Nintendo Switch port). Source code is provided under the GPL-3.0 License (see [LICENSE](LICENSE)), which the
 port inherits from the project it started from. The SDK changes are under the SDK's BSD-3-Clause license, and the shader
 translator and Mesa changes under MIT, so other ports can reuse them (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
