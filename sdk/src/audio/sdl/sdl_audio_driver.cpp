@@ -147,6 +147,13 @@ bool SDLAudioDriver::Initialize() {
   desired_spec.format = SDL_AUDIO_F32LE;
   desired_spec.channels = frame_channels_;
   sdl_device_channels_ = frame_channels_;
+#if defined(__ANDROID__)
+  // A 6-channel request opens the AAudio stream with 6 channels (SDL keeps the larger of the request and the
+  // device default), so the stereo fold below never ran and Android's own 5.1 handling reached the speakers:
+  // centre-panned cutscene dialogue came out almost inaudible. Handhelds output stereo; fold it ourselves.
+  desired_spec.channels = 2;
+  sdl_device_channels_ = 2;
+#endif
   sdl_stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &desired_spec,
                                           SDLCallback, this);
   if (!sdl_stream_) {
