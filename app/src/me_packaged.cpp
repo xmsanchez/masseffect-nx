@@ -2,6 +2,7 @@
 
 #include "me_packaged.h"
 
+#include <cstdlib>
 #include <string>
 #include <system_error>
 
@@ -206,6 +207,8 @@ bool Active() { return g_active; }
 
 const char* DataDir() { return g_active ? g_data_dir : ""; }
 
+std::filesystem::path AppFolder() { return rex::filesystem::GetExecutableFolder(); }
+
 std::filesystem::path DataFile(std::string_view name) {
   if (g_active) return std::filesystem::path(kRomfsRoot) / std::string(name);
   return rex::filesystem::GetExecutableFolder() / std::string(name);
@@ -292,20 +295,33 @@ bool Active() { return false; }
 
 const char* DataDir() { return ""; }
 
-std::filesystem::path DataFile(std::string_view name) {
-  return rex::filesystem::GetExecutableFolder() / std::string(name);
+std::filesystem::path AppFolder() {
+  const char* folder = std::getenv("MASSEFFECT_GAME_FOLDER");
+  if (folder && *folder) return std::filesystem::path(folder);
+  return rex::filesystem::GetExecutableFolder();
 }
+
+std::filesystem::path DataFile(std::string_view name) { return AppFolder() / std::string(name); }
 
 std::filesystem::path ShippedFile(const std::filesystem::path& name) {
   if (name.empty() || !name.is_relative()) return name;
-  return rex::filesystem::GetExecutableFolder() / name;
+  return AppFolder() / name;
 }
 
-void ConfigurePaths(rex::PathConfig&) {}
+// Same file name, in the app folder (unchanged on a PC without MASSEFFECT_GAME_FOLDER).
+void ConfigurePaths(rex::PathConfig& paths) {
+  if (!paths.config_path.empty()) paths.config_path = AppFolder() / paths.config_path.filename();
+}
 
-void ReportPaths(const rex::PathConfig&) {}
+void ReportPaths(const rex::PathConfig& paths) {
+  std::error_code ec;
+  REXLOG_INFO("[paths] app folder '{}', game_data_root '{}' (directory {}), config '{}' (exists {})",
+              AppFolder().string(), paths.game_data_root.string(),
+              std::filesystem::is_directory(paths.game_data_root, ec), paths.config_path.string(),
+              std::filesystem::exists(paths.config_path, ec));
+}
 
-void LogStatus() {}
+void LogStatus() { REXLOG_INFO("[paths] app folder '{}'", AppFolder().string()); }
 
 }  // namespace me::packaged
 

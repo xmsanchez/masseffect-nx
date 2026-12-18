@@ -22,6 +22,10 @@
 #include <rex/string.h>
 #include <rex/ui/vulkan/device.h>
 
+#if REX_PLATFORM_ANDROID
+REXCVAR_DECLARE(std::string, framegen_lsfg_dll);  // defined in frame_generation.cpp
+#endif
+
 REXCVAR_DEFINE_BOOL(vulkan_native_shader_features, false, "UI/Vulkan",
                     "Enable available capabilities for the experimental native shaders")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -120,21 +124,28 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
           properties.deviceName);
       return nullptr;
     }
-    if (!supported_features.vertexPipelineStoresAndAtomics) {
+    // The native renderer's shaders never write from the vertex stage (draws with memexport are refused),
+    // so on devices that lack the feature (Arm Mali) it only matters for the SDK's own GPU emulation.
+    if (!supported_features.vertexPipelineStoresAndAtomics &&
+        !REXCVAR_GET(vulkan_native_shader_features)) {
       REXLOG_WARN(
           "Vulkan device '{}' doesn't support vertexPipelineStoresAndAtomics, which "
           "is required for Vulkan GPU emulation parity",
           properties.deviceName);
       return nullptr;
     }
-    if (REXCVAR_GET(vulkan_require_geometry_shader) && !supported_features.geometryShader) {
+    // The native renderer draws with fill mode only and has no geometry shaders, so these two only matter for the
+    // SDK's own GPU emulation (several Arm Mali GPUs lack both).
+    if (REXCVAR_GET(vulkan_require_geometry_shader) && !supported_features.geometryShader &&
+        !REXCVAR_GET(vulkan_native_shader_features)) {
       REXLOG_WARN(
           "Vulkan device '{}' doesn't support geometryShader, but "
           "vulkan_require_geometry_shader=true",
           properties.deviceName);
       return nullptr;
     }
-    if (REXCVAR_GET(vulkan_require_fill_mode_non_solid) && !supported_features.fillModeNonSolid) {
+    if (REXCVAR_GET(vulkan_require_fill_mode_non_solid) && !supported_features.fillModeNonSolid &&
+        !REXCVAR_GET(vulkan_native_shader_features)) {
       REXLOG_WARN(
           "Vulkan device '{}' doesn't support fillModeNonSolid, but "
           "vulkan_require_fill_mode_non_solid=true",
@@ -211,6 +222,16 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     // #2.
     XE_UI_VULKAN_STRUCT_EXTENSION(KHR_swapchain)
   }
+#if REX_PLATFORM_ANDROID
+  // Frame generation shares images with Bloodframe's own device as AHardwareBuffers. Only when the player
+  // chose it (the launcher sets framegen_lsfg_dll), so the ordinary path keeps exactly its old extensions.
+  if (!REXCVAR_GET(framegen_lsfg_dll).empty() && properties.apiVersion >= VK_MAKE_API_VERSION(0, 1, 1, 0)) {
+    // #130. Needs VK_KHR_sampler_ycbcr_conversion, VK_KHR_external_memory and VK_KHR_dedicated_allocation
+    // (core in 1.1) and #127.
+    XE_UI_VULKAN_STRUCT_EXTENSION(ANDROID_external_memory_android_hardware_buffer)
+    XE_UI_VULKAN_STRUCT_EXTENSION(EXT_queue_family_foreign)
+  }
+#endif
 
   bool ext_1_2_KHR_sampler_mirror_clamp_to_edge = false;
   bool ext_1_1_KHR_maintenance1 = false;
@@ -616,6 +637,8 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
   XE_UI_VULKAN_LIMIT(maxPerStageDescriptorStorageBuffers)
   XE_UI_VULKAN_LIMIT(maxPerStageDescriptorSampledImages)
   XE_UI_VULKAN_LIMIT(maxPerStageResources)
+  XE_UI_VULKAN_LIMIT(maxBoundDescriptorSets)
+  XE_UI_VULKAN_LIMIT(maxPushConstantsSize)
   XE_UI_VULKAN_LIMIT(maxVertexOutputComponents)
   XE_UI_VULKAN_LIMIT(maxTessellationEvaluationOutputComponents)
   XE_UI_VULKAN_LIMIT(maxGeometryInputComponents)
@@ -651,6 +674,7 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
     XE_UI_VULKAN_FEATURE(sampleRateShading)
     XE_UI_VULKAN_FEATURE(depthClamp)
     XE_UI_VULKAN_FEATURE(fillModeNonSolid)
+    XE_UI_VULKAN_FEATURE(textureCompressionBC)
     XE_UI_VULKAN_FEATURE(samplerAnisotropy)
     XE_UI_VULKAN_FEATURE(occlusionQueryPrecise)
     XE_UI_VULKAN_FEATURE(vertexPipelineStoresAndAtomics)

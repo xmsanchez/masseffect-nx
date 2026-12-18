@@ -20,6 +20,9 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#if defined(__ANDROID__)
+#include <dlfcn.h>
+#endif
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
@@ -125,6 +128,16 @@ std::filesystem::path GetExecutablePath() {
   }
   return {};
 #else
+#if defined(__ANDROID__)
+  // /proc/self/exe is /system/bin/app_process64 in an app. The binary that matters is the shared library
+  // holding this code: with extracted native libraries it sits in the APK's nativeLibraryDir next to
+  // libmain.so and the GPU plugins.
+  Dl_info info{};
+  if (dladdr(reinterpret_cast<const void*>(&GetExecutablePath), &info) != 0 && info.dli_fname &&
+      info.dli_fname[0] == '/') {
+    return std::filesystem::path(info.dli_fname);
+  }
+#endif
   char buff[FILENAME_MAX] = "";
   readlink("/proc/self/exe", buff, FILENAME_MAX);
   std::string s(buff);
@@ -343,6 +356,19 @@ std::vector<FileInfo> ListFiles(const std::filesystem::path& path) {
   closedir(dir);
   return result;
 }
+
+#if REX_PLATFORM_ANDROID
+// Game files are read through plain paths (all-files access, see PORTING_ANDROID.md), so SAF content://
+// URIs are recognised but not opened.
+bool IsAndroidContentUri(const std::string_view source) {
+  return source.starts_with("content://");
+}
+
+int OpenAndroidContentFileDescriptor(const std::string_view uri, const char* mode) {
+  REXLOG_ERROR("Android content URIs are not supported ({}); use a file path", uri);
+  return -1;
+}
+#endif  // REX_PLATFORM_ANDROID
 
 }  // namespace filesystem
 }  // namespace rex

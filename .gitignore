@@ -34,6 +34,17 @@
 !/sdk/thirdparty/ffmpeg-overlay
 /sdk/thirdparty/ffmpeg-overlay/*
 !/sdk/thirdparty/ffmpeg-overlay/codec_list.c
+# Android-only vendored third-party libraries and patched files (see THIRD_PARTY_NOTICES.md / PORTING_ANDROID.md).
+!/sdk/thirdparty/bloodframe
+!/sdk/thirdparty/libadrenotools
+!/sdk/thirdparty/sdl3
+/sdk/thirdparty/sdl3/*
+/sdk/thirdparty/sdl3/build-scripts/*
+!/sdk/thirdparty/sdl3/src
+/sdk/thirdparty/sdl3/src/*
+!/sdk/thirdparty/sdl3/src/events
+/sdk/thirdparty/sdl3/src/events/*
+!/sdk/thirdparty/sdl3/src/events/SDL_events.c
 /mesa/work/
 *.log
 /cache/

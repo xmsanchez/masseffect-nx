@@ -433,6 +433,9 @@ class Presenter {
     uint32_t display_aspect_ratio_x;
     uint32_t display_aspect_ratio_y;
     bool is_8bpc;
+    // Increases with every frame the refresher publishes, so a consumer can tell a new frame from the same
+    // one painted again (Android frame generation makes a frame only for new ones).
+    uint64_t sequence = 0;
 
     GuestOutputProperties() { SetToInactive(); }
 
@@ -1083,6 +1086,8 @@ class Presenter {
   // Accessible only by refreshing, whether the last refresh contained an image
   // rather than being blank.
   bool guest_output_active_last_refresh_ = false;
+  // GuestOutputProperties::sequence of the next published frame (refresher thread only).
+  uint64_t guest_output_next_sequence_ = 1;
 
   // Ordered by the Z order, and then by the time of addition.
   // Note: All the iteration logic involving this Z ordering must be the same as

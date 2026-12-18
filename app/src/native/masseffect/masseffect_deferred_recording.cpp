@@ -10,11 +10,14 @@
 #include <mutex>
 #include <new>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <tuple>
 #include <type_traits>
 
+#ifdef __SWITCH__
 #include <switch.h>
+#endif
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -418,11 +421,12 @@ Functions g_proxy;
 VkResult BeginCommands(VkCommandBuffer cb, const VkCommandBufferBeginInfo* info) {
   if (g_active.load(std::memory_order_relaxed) && !g_pinned_producer.load(std::memory_order_relaxed)) {
     REXLOG_INFO("[native] deferred recording: first command buffer, starting the worker");
+    bool created = false;
+#ifdef __SWITCH__
     {
       s32 priority = 0;
       if (R_SUCCEEDED(svcGetThreadPriority(&priority, CUR_THREAD_HANDLE))) g_priority_producer = int32_t(priority);
     }
-    bool created = false;
     // A libnx thread, not std::thread: the ring thread is a Horizon thread created by the SDK, and a pthread
     // created from it hung the whole process.
     static Thread thread;
@@ -431,6 +435,13 @@ VkResult BeginCommands(VkCommandBuffer cb, const VkCommandBufferBeginInfo* info)
         R_SUCCEEDED(threadStart(&thread))) {
       created = true;
     }
+#else
+    try {
+      std::thread(Worker).detach();
+      created = true;
+    } catch (const std::system_error&) {
+    }
+#endif
     if (created) {
       t_producer = true;
       g_pinned_producer.store(true, std::memory_order_release);

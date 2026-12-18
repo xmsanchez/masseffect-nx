@@ -11,6 +11,14 @@
 
 static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
 
+// Bionic has no robust pthread mutexes (PTHREAD_MUTEX_ROBUST, pthread_mutex_consistent): on Android a wait
+// whose owner thread died cannot recover and uses a plain mutex instead.
+#if REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID
+#define REX_HAS_ROBUST_MUTEX 1
+#else
+#define REX_HAS_ROBUST_MUTEX 0
+#endif
+
 #include <signal.h>
 
 #include <atomic>
@@ -56,9 +64,6 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #include <sched.h>
 
 #if REX_PLATFORM_ANDROID
-#include <dlfcn.h>
-
-#include <rex/main_android.h>
 #include <rex/string.h>
 #endif
 
@@ -90,30 +95,9 @@ REXCVAR_DEFINE_INT32(thread_multiwait_safety_ms, 20, "Threading",
 namespace rex::thread {
 
 #if REX_PLATFORM_ANDROID
-// May be null if no dynamically loaded functions are required.
-static void* android_libc_;
-// API 26+.
-static int (*android_pthread_getname_np_)(pthread_t pthread, char* buf, size_t n);
-
-void AndroidInitialize() {
-  if (rex::GetAndroidApiLevel() >= 26) {
-    android_libc_ = dlopen("libc.so", RTLD_NOW);
-    assert_not_null(android_libc_);
-    if (android_libc_) {
-      android_pthread_getname_np_ = reinterpret_cast<decltype(android_pthread_getname_np_)>(
-          dlsym(android_libc_, "pthread_getname_np"));
-      assert_not_null(android_pthread_getname_np_);
-    }
-  }
-}
-
-void AndroidShutdown() {
-  android_pthread_getname_np_ = nullptr;
-  if (android_libc_) {
-    dlclose(android_libc_);
-    android_libc_ = nullptr;
-  }
-}
+// pthread_getname_np is API 26+; minSdk is 33.
+static int (*const android_pthread_getname_np_)(pthread_t pthread, char* buf, size_t n) =
+    pthread_getname_np;
 #endif
 
 template <typename _Rep, typename _Period>
@@ -306,7 +290,7 @@ struct WakePoint {
 class PosixConditionBase {
  public:
   PosixConditionBase() {
-#if REX_PLATFORM_LINUX
+#if REX_HAS_ROBUST_MUTEX
     // Use robust mutexes so waits can recover if owner thread terminates.
     pthread_mutexattr_t attr;
     if (pthread_mutexattr_init(&attr) == 0) {
@@ -385,7 +369,7 @@ class PosixConditionBase {
         std::this_thread::sleep_for(std::min(remaining, std::chrono::microseconds(100)));
       }
     }
-#elif REX_PLATFORM_LINUX
+#elif REX_HAS_ROBUST_MUTEX
     auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());
     int lock_result = pthread_mutex_lock(native_mutex);
     if (lock_result == EOWNERDEAD) {
@@ -487,7 +471,7 @@ class PosixConditionBase {
       bool all_locked = true;
 
       for (size_t i = 0; i < count; ++i) {
-#if REX_PLATFORM_LINUX
+#if REX_HAS_ROBUST_MUTEX
         auto native_mutex = static_cast<pthread_mutex_t*>(handles[i]->mutex_.native_handle());
         int result = pthread_mutex_trylock(native_mutex);
         if (result == 0 || result == EOWNERDEAD) {

@@ -89,11 +89,7 @@ class NativeDrawExtentEstimator {
       const uint32_t dma_base = regs.values[XE_GPU_REG_VGT_DMA_BASE] & 0x1FFFFFFFu;
       if (dma_size.num_words < n_vertices || !dma_base) return reject("index-buffer-size");
       const uint8_t* bytes = memory_.physical_membase() + dma_base;
-      size_t readable_length = 0;
-      rex::memory::PageAccess access;
-      if (!rex::memory::QueryProtect(const_cast<uint8_t*>(bytes), readable_length, access) ||
-          !(uint32_t(access) & uint32_t(rex::memory::PageAccess::kReadOnly)) ||
-          readable_length < n_vertices * (i32 ? 4u : 2u)) return reject("index-buffer-unreadable");
+      if (!PhysicalRangeReadable(dma_base, n_vertices * (i32 ? 4u : 2u))) return reject("index-buffer-unreadable");
       for (uint32_t i = 0; i < n_vertices; ++i) {
         uint32_t raw;
         if (i32) {
@@ -186,12 +182,8 @@ class NativeDrawExtentEstimator {
                 const uint64_t first = base + uint64_t(last_full_fetch->stride()) * index + uint32_t(fetch.offset());
                 if (first < base || first + words_read > end) return reject("fetch-index-bounds");
                 const auto* bytes = memory_.physical_membase() + first * 4;
-                // Query the actual physical mapping, not a possibly different virtual alias.
-                size_t readable_length = 0;
-                rex::memory::PageAccess access;
-                if (!rex::memory::QueryProtect(const_cast<uint8_t*>(bytes), readable_length, access) ||
-                    !(uint32_t(access) & uint32_t(rex::memory::PageAccess::kReadOnly)) ||
-                    readable_length < words_read * 4) return reject("fetch-memory-unreadable");
+                // Query the physical range, not a possibly different virtual alias.
+                if (!PhysicalRangeReadable(uint32_t(first * 4), words_read * 4)) return reject("fetch-memory-unreadable");
                 for (uint32_t c = 0; c < (packed_words ? 0u : components); ++c) {
                   uint32_t bits;
                   std::memcpy(&bits, bytes + c * 4, 4);
@@ -480,6 +472,32 @@ class NativeDrawExtentEstimator {
   }
 
  private:
+  // Whether the guest physical bytes [address, address + size) can be read.
+  bool PhysicalRangeReadable(uint32_t address, uint32_t size) const {
+    if (size == 0) return true;
+#ifdef __SWITCH__
+    // Horizon answers from one cheap svcQueryMemory on the host mapping.
+    const uint8_t* bytes = memory_.physical_membase() + address;
+    size_t readable_length = 0;
+    rex::memory::PageAccess access;
+    return rex::memory::QueryProtect(const_cast<uint8_t*>(bytes), readable_length, access) &&
+           (uint32_t(access) & uint32_t(rex::memory::PageAccess::kReadOnly)) && readable_length >= size;
+#else
+    /*
+     * On Linux/Android rex::memory::QueryProtect reads and parses all of /proc/self/maps, and it ran for every
+     * draw: 92 % of the GPU ring thread (simpleperf on the Retroid, 2026-12-18; the title screen ran at 4 FPS).
+     * The guest physical heap's page table answers the same question without a system call. It is never more
+     * permissive than the host mapping: released pages are unreadable in it too, and nothing enables the
+     * data-provider watches (Memory::EnableAccessCallbacks has no caller), the only thing that makes committed
+     * host pages unreadable behind its back.
+     */
+    if (address + uint64_t(size) > 0x20000000u) return false;
+    auto* heap = const_cast<rex::memory::Memory&>(memory_).GetPhysicalHeap();
+    const auto access = heap->QueryRangeAccess(address, address + size - 1);
+    return (uint32_t(access) & uint32_t(rex::memory::PageAccess::kReadOnly)) != 0;
+#endif
+  }
+
   const rex::memory::Memory& memory_;
   bool allow_clip_inside_ = false;
   bool allow_quad_triangles_ = false;

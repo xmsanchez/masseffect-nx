@@ -32,6 +32,12 @@ bool Active();
 // The writable SD folder in packaged mode ("sdmc:/switch/masseffect-nx-nsp"), "" otherwise.
 const char* DataDir();
 
+// The folder that holds the app's own files: game_root/, the shader package, masseffect.toml and cache/. On the
+// Switch (and on a PC by default) the executable folder, as before. Elsewhere the MASSEFFECT_GAME_FOLDER environment
+// variable wins when it is set: the Android app sets it to the game folder it found on external storage, because
+// the executable folder there is the APK's read-only native library folder (which must keep loading the GPU plugin).
+std::filesystem::path AppFolder();
+
 // A read-only data file shipped with the game (masseffect_shaders.mesp, ...): in the RomFS when packaged, otherwise
 // next to the executable (the NRO folder), as before.
 std::filesystem::path DataFile(std::string_view name);

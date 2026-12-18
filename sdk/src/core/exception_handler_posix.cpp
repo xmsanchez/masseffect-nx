@@ -31,6 +31,14 @@
 
 #include <ucontext.h>
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <dlfcn.h>
+#endif
+
 namespace rex::arch {
 
 bool signal_handlers_installed_ = false;
@@ -48,6 +56,55 @@ constexpr size_t kMaxHandlerCount = 8;
 // All custom handlers, left-aligned and null terminated.
 // Executed in order.
 std::pair<ExceptionHandler::Handler, void*> handlers_[kMaxHandlerCount];
+
+#if defined(__ANDROID__) && REX_ARCH_ARM64
+// Some faults end the process with no tombstone (seen on the Retroid: SIGILL, no debuggerd output), so say
+// where it happened before handing it on. dladdr and the log call are not async-signal-safe, but this only
+// runs once, on the way to the process dying anyway.
+static void LogUnclaimedFault(int signal_number, const siginfo_t* signal_info, const mcontext_t& mcontext) {
+  auto describe = [](uint64_t address, char* out, size_t size) {
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<void*>(address), &info) && info.dli_fname) {
+      const char* name = std::strrchr(info.dli_fname, '/');
+      std::snprintf(out, size, "%s+0x%llx (%s)", name ? name + 1 : info.dli_fname,
+                    static_cast<unsigned long long>(address - reinterpret_cast<uint64_t>(info.dli_fbase)),
+                    info.dli_sname ? info.dli_sname : "?");
+    } else {
+      std::snprintf(out, size, "0x%llx (no module)", static_cast<unsigned long long>(address));
+    }
+  };
+  char pc_text[256], lr_text[256];
+  describe(mcontext.pc, pc_text, sizeof(pc_text));
+  describe(mcontext.regs[30], lr_text, sizeof(lr_text));
+  __android_log_print(ANDROID_LOG_FATAL, "rexglue",
+                      "unclaimed signal %d (code %d, fault address %p) on thread %d: pc %s, lr %s, sp 0x%llx",
+                      signal_number, signal_info ? signal_info->si_code : 0, signal_info ? signal_info->si_addr : nullptr,
+                      gettid(), pc_text, lr_text, static_cast<unsigned long long>(mcontext.sp));
+}
+#endif
+
+// Hands a fault nobody claimed back to the handler that owned the signal before us (on Android that
+// chain is ART's fault manager and then debuggerd, which writes the tombstone). Returning from the
+// signal handler re-executes the faulting instruction, so it faults again straight into the restored
+// handler; without this the process would spin on the same fault forever.
+static void ChainToOriginalHandler(int signal_number) {
+  switch (signal_number) {
+    case SIGILL:
+      sigaction(SIGILL, &original_sigill_handler_, nullptr);
+      break;
+    case SIGSEGV:
+      sigaction(SIGSEGV, &original_sigsegv_handler_, nullptr);
+      break;
+#if REX_PLATFORM_MAC
+    case SIGBUS:
+      sigaction(SIGBUS, &original_sigbus_handler_, nullptr);
+      break;
+#endif
+    default:
+      break;
+  }
+  signal_handlers_installed_ = false;
+}
 
 static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
                                      void* signal_context) {
@@ -417,6 +474,10 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
       return;
     }
   }
+#if defined(__ANDROID__) && REX_ARCH_ARM64
+  LogUnclaimedFault(signal_number, signal_info, mcontext);
+#endif
+  ChainToOriginalHandler(signal_number);
 }
 
 void ExceptionHandler::Install(Handler fn, void* data) {
@@ -425,7 +486,9 @@ void ExceptionHandler::Install(Handler fn, void* data) {
 
     std::memset(&signal_handler, 0, sizeof(signal_handler));
     signal_handler.sa_sigaction = ExceptionHandlerCallback;
-    signal_handler.sa_flags = SA_SIGINFO;
+    // SA_ONSTACK: a fault on a nearly exhausted thread or fiber stack still reaches the handler when the
+    // thread has an alternate signal stack (bionic gives every thread one).
+    signal_handler.sa_flags = SA_SIGINFO | SA_ONSTACK;
 
     if (sigaction(SIGILL, &signal_handler, &original_sigill_handler_) != 0) {
       assert_always("Failed to install new SIGILL handler");

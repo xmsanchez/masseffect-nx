@@ -45,6 +45,17 @@ submodules into `sdk/thirdparty`.
 | disruptorplus, the RenderDoc API header and the PowerPC disassembler (`disasm`) as shipped with ReXGlue SDK v0.10.0 | see the license file of each in the fetched tree |
 | [libnx](https://github.com/switchbrew/libnx) and the devkitA64 runtime (newlib, libstdc++) | ISC; newlib and GCC runtime licenses |
 
+Android build only, stored in this repository under `sdk/thirdparty` (details in each `REXGLUE_VENDOR.md`):
+
+| Library | License |
+|---|---|
+| [libadrenotools](https://github.com/bylaws/libadrenotools) and liblinkernsbypass by bylaws (custom Vulkan drivers) | BSD-2-Clause |
+| [Bloodframe](https://github.com/ducvd89/bloodframe) by Cid (ducvd89), based on [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk) 1.0 by PancakeTAS (frame generation, `libbloodframe.so`; its MAKO-FG backend is not included) | MIT |
+| [dxbc](https://github.com/ducvd89/bloodframe/tree/main/thirdparty/dxbc), [pe-parse](https://github.com/trailofbits/pe-parse), [volk](https://github.com/zeux/volk) (linked into `libbloodframe.so`) | zlib, MIT, MIT |
+
+Frame generation runs the shaders of the player's own `Lossless.dll` from Lossless Scaling (THS); no part of Lossless
+Scaling is stored in this repository or included in the app.
+
 Only for builds on a computer or for the tests, never in the Switch NRO: SDL3 (zlib), MoltenVK and the Vulkan loader
 (Apache-2.0), Catch2 (BSL-1.0).
 

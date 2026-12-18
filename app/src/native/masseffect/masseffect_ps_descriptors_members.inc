@@ -57,6 +57,11 @@
   bool CreateCombinedHeap() {
     comb_layout_ = false;
     if (!REXCVAR_GET(masseffect_native_ps_combined_heap)) return true;
+    if (vulkan_device_->properties().maxBoundDescriptorSets < 6) {
+      REXLOG_INFO("[native] set 5 (combined heap) off: the device binds only {} descriptor sets",
+                  vulkan_device_->properties().maxBoundDescriptorSets);
+      return true;
+    }
     const auto get_layout_support = reinterpret_cast<PFN_vkGetDescriptorSetLayoutSupport>(deferred::Proc(
         vulkan_device_->vulkan_instance()->functions().vkGetDeviceProcAddr, device_, "vkGetDescriptorSetLayoutSupport"));
     if (!get_layout_support) return true;

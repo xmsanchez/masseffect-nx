@@ -12,6 +12,7 @@
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
+#include <rex/memory.h>
 #include <rex/runtime.h>
 #include <rex/rex_app.h>
 
@@ -66,7 +67,7 @@ class MassEffectApp : public rex::ReXApp {
     me::packaged::ConfigurePaths(paths);
     if (paths.game_data_root.empty()) {
       std::error_code ec;
-      const auto folder = rex::filesystem::GetExecutableFolder();
+      const auto folder = me::packaged::AppFolder();  // the executable folder, except where the host overrides it
       const auto extracted = folder / "game_root";
       if (!folder.empty() && std::filesystem::is_directory(extracted, ec)) {
         paths.game_data_root = extracted;
@@ -118,10 +119,24 @@ class MassEffectApp : public rex::ReXApp {
                   kHashAddress);
       return;
     }
+    // The table is in the image's read-only data: on Android (and any host that maps it read-only) writing it
+    // faulted with SEGV_ACCERR. Open its host page for the write and put the old protection back.
+    const size_t page = rex::memory::page_size();
+    const uintptr_t first = reinterpret_cast<uintptr_t>(stored) & ~uintptr_t(page - 1);
+    const size_t span = (reinterpret_cast<uintptr_t>(stored) + sizeof(kOriginal) - first + page - 1) & ~(page - 1);
+    rex::memory::PageAccess old_access = rex::memory::PageAccess::kReadOnly;
+    if (!rex::memory::Protect(reinterpret_cast<void*>(first), span, rex::memory::PageAccess::kReadWrite,
+                              &old_access)) {
+      REXLOG_WARN("Coalesced.ini hash override skipped: its page at {:08X} cannot be made writable", kHashAddress);
+      return;
+    }
     for (int i = 0; i < 20; ++i) {
       unsigned value = 0;
       std::sscanf(hex + 2 * i, "%2x", &value);
       stored[i] = uint8_t(value);
+    }
+    if (old_access != rex::memory::PageAccess::kNoAccess) {
+      rex::memory::Protect(reinterpret_cast<void*>(first), span, old_access, nullptr);
     }
     REXLOG_INFO("Coalesced.ini hash overridden for local map testing");
   }

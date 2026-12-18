@@ -67,6 +67,7 @@ extern "C" void RexSwitchPerfHitch(uint64_t start, uint64_t end);
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <atomic>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -79,6 +80,13 @@ extern "C" void RexSwitchPerfHitch(uint64_t start, uint64_t end);
 extern "C" bool MeResolutionOutputSize(uint32_t* w, uint32_t* h);  // me_resolution.cpp
 
 namespace gr = rex::graphics;
+
+namespace me::native {
+namespace {
+std::atomic<uint64_t> g_gpu_busy_ns{0};  // every submission's first-to-last timestamp interval, summed
+}  // namespace
+uint64_t GpuBusyNanos() { return g_gpu_busy_ns.load(std::memory_order_relaxed); }
+}  // namespace me::native
 
 namespace {
 // Diagnostics counters keyed by text (the 10 s report prints the keys in map order). The maps use std::less<> so a
@@ -2504,12 +2512,15 @@ const std::array<std::pair<const uint32_t*, size_t>, 14> codes_conversion{{
         swap_interval_ms_ = ms;  // masseffect_native_motion_blur_frame_fix (SwapIntervalMs)
         // Frames over 45 ms go to stack sampling. The window starts one normal frame (33 ms) earlier, because
         // the game thread prepares the frame ahead of the ring. Ticks at 19.2 MHz.
+#ifdef __SWITCH__
+        // Only the Switch profiler uses this, and cntpct_el0 is not readable by apps on Linux/Android (SIGILL).
         if (ms > 45.0) {
           uint64_t end;
           asm volatile("mrs %0, cntpct_el0" : "=r"(end));  // libnx's armGetSystemTick
           const uint64_t long_value = uint64_t((ms + 33.3) * 19200.0);
           RexSwitchPerfHitch(end > long_value ? end - long_value : 0, end);
         }
+#endif
         /*
          * What happens in a frame that runs long.
          *
@@ -2540,8 +2551,13 @@ const std::array<std::pair<const uint32_t*, size_t>, 14> codes_conversion{{
         // costs nothing in the normal case.
         if (ms > 60.0 && warnings_hitch_ < 1000) {
           ++warnings_hitch_;
-          /* gpu_ns_ are raw GPU timestamps: multiply by 1.627 to get real milliseconds (NVK timestamp scale). */
+          /* On the Switch, NVK's reported timestampPeriod is off: multiply by 1.627 to get real milliseconds.
+           * Elsewhere gpu_ns_ (period_mark_ns_ = the device's timestampPeriod) is already real time. */
+#ifdef __SWITCH__
           const double gpu_ms = double(gpu_ns_ - hitch_gpu_ns_) / 1e6 * 1.627;
+#else
+          const double gpu_ms = double(gpu_ns_ - hitch_gpu_ns_) / 1e6;
+#endif
           // The [hitch] lines go to the report thread (MASSEFFECT_REPORT_RING).
           MASSEFFECT_REPORT_RING(
               "[hitch] frame of {:.1f} ms (GPU {:.1f} real, record {:.1f}): {} copies, "
@@ -10497,7 +10513,9 @@ const std::array<std::pair<const uint32_t*, size_t>, 14> codes_conversion{{
           }
         }
         mark_previous_end_ = marks[marked - 1];
-        gpu_ns_ += uint64_t(double(marks[marked - 1] - marks[0]) * period_mark_ns_);
+        const uint64_t submission_ns = uint64_t(double(marks[marked - 1] - marks[0]) * period_mark_ns_);
+        gpu_ns_ += submission_ns;
+        me::native::g_gpu_busy_ns.fetch_add(submission_ns, std::memory_order_relaxed);
       } else {
         mark_previous_end_ = 0;  // without this submission's timestamps, the next gap is not counted
       }

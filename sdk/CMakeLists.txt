@@ -24,6 +24,12 @@ option(REXGLUE_ENABLE_FIDELITYFX "Enable optional AMD FidelityFX integration (ex
 option(REXGLUE_ENABLE_TRACY                "Enable Tracy profiler integration" ON)
 option(REXGLUE_ENABLE_PERF_COUNTERS        "Enable lightweight perf counter registry and overlay" ON)
 option(REXGLUE_PLATFORM_SWITCH             "Build for Nintendo Switch (devkitA64 + libnx; set by the toolchain file)" OFF)
+# Android (NDK Clang, arm64-v8a). Detected from the NDK toolchain file, which sets ANDROID.
+if(ANDROID)
+    set(REXGLUE_PLATFORM_ANDROID ON)
+else()
+    set(REXGLUE_PLATFORM_ANDROID OFF)
+endif()
 # Propagate profiling defines globally (compiled out in Release)
 if(REXGLUE_ENABLE_TRACY)
     add_compile_definitions($<$<NOT:$<CONFIG:Release>>:REXGLUE_ENABLE_PROFILING>)
@@ -138,6 +144,12 @@ if(NOT WIN32)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
 
+# The SDK's own libraries (rexcore's byte-swap copies: _mm_shuffle_epi8) use SSSE3/SSE4.1 intrinsics directly;
+# rexglue_apply_target_settings only adds -msse4.1 to app targets, so the host tools failed to build on Linux.
+if(NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
+    add_compile_options(-msse4.1)
+endif()
+
 # Global compile options
 add_compile_options(
     -fno-strict-aliasing
@@ -176,6 +188,13 @@ elseif(WIN32)
         message(FATAL_ERROR "Unsupported Windows architecture: ${REX_TARGET_PROCESSOR}")
     endif()
     add_compile_definitions(REX_PLATFORM_WINDOWS=1)
+elseif(REXGLUE_PLATFORM_ANDROID)
+    # Android is Linux/bionic: the *_posix sources apply. rex/platform.h derives
+    # REX_PLATFORM_ANDROID (and REX_PLATFORM_LINUX) from __ANDROID__.
+    if(NOT REX_TARGET_PROCESSOR MATCHES "aarch64|ARM64|arm64")
+        message(FATAL_ERROR "The Android build supports arm64-v8a only (found ${REX_TARGET_PROCESSOR})")
+    endif()
+    set(REX_PLATFORM "android-arm64")
 elseif(UNIX AND NOT APPLE)
     if(REX_TARGET_PROCESSOR MATCHES "AMD64|x86_64")
         set(REX_PLATFORM "linux-amd64")
@@ -195,7 +214,7 @@ elseif(APPLE)
     endif()
     add_compile_definitions(REX_PLATFORM_MAC=1)
 else()
-    message(FATAL_ERROR "Unsupported platform. ReXGlue supports Windows, Linux, and macOS only.")
+    message(FATAL_ERROR "Unsupported platform. ReXGlue supports Windows, Linux, macOS, Android and Nintendo Switch only.")
 endif()
 
 # Build config as compile definition (multi-config generators don't know config at configure time)
@@ -277,9 +296,9 @@ add_subdirectory(src/audio)
 add_subdirectory(src/graphics)
 add_subdirectory(src/system)
 add_subdirectory(src/kernel)
-if(NOT REXGLUE_PLATFORM_SWITCH)
-    # Host tools. Code generation runs on the PC; a Switch build compiles its
-    # output.
+if(NOT REXGLUE_PLATFORM_SWITCH AND NOT REXGLUE_PLATFORM_ANDROID)
+    # Host tools. Code generation runs on the PC; Switch and Android builds
+    # compile its output.
     add_subdirectory(src/codegen)
     add_subdirectory(src/rexglue)
 endif()
@@ -310,7 +329,10 @@ message(STATUS "===========================================")
 # SDK install/export rules (skipped when consumed as a subdirectory)
 if(PROJECT_IS_TOP_LEVEL)
     include(cmake/rexglue_devenv.cmake)
-    include(cmake/rexglue_install.cmake)
+    # The install/export rules ship the host codegen tool, which an Android build does not have.
+    if(NOT REXGLUE_PLATFORM_ANDROID)
+        include(cmake/rexglue_install.cmake)
+    endif()
 else()
     # When consumed via add_subdirectory(), provide the same interface as find_package().
     # This sets REXGLUE_SHARE_DIR and makes rexglue_configure_target() available.

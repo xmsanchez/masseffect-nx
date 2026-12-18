@@ -28,7 +28,7 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
-#include <switch.h>
+#include "me_host_platform.h"
 
 #include <algorithm>
 #include <atomic>
@@ -142,9 +142,9 @@ void Wrap(PPCContext& ctx, uint8_t* base, uint32_t function, Via via, PPCFunc* o
     original(ctx, base);
     return;
   }
-  g_stack.push_back({s, armGetSystemTick(), 0});
+  g_stack.push_back({s, me::host::SystemTick(), 0});
   original(ctx, base);
-  const uint64_t now = armGetSystemTick();
+  const uint64_t now = me::host::SystemTick();
   if (g_stack.empty()) return;  // reset while inside (DumpAndReset from a nested Tick is not expected)
   const Frame f = g_stack.back();
   g_stack.pop_back();
@@ -159,7 +159,7 @@ void DumpAndReset(uint8_t* base, const std::string& label) {
   if (Mode() <= 0) return;
   const double secs =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - g_interval_start).count();
-  const double tick_ms = 1000.0 / double(armGetSystemTickFreq());
+  const double tick_ms = 1000.0 / double(me::host::SystemTickFrequency());
   // Several keys can carry the same name (reloaded packages): merge by name.
   std::unordered_map<std::string, Stat> merged;
   for (auto& [key, s] : g_stats) {

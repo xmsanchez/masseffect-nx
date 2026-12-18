@@ -24,10 +24,9 @@
 #include <rex/platform.h>
 #include <rex/ui/windowed_app_context.h>
 
-#if REX_PLATFORM_ANDROID
-// Multiple apps in a single library instead of separate executables.
-#define XE_UI_WINDOWED_APPS_IN_LIBRARY 1
-#endif
+// Xenia's Android build put several apps in one library and let its Java activity pick one by name
+// (XE_UI_WINDOWED_APPS_IN_LIBRARY). Here SDLActivity loads libmain.so, which holds exactly one app, so Android
+// uses the one-app-per-binary path like the other SDL platforms (windowed_app_main_sdl.cpp).
 
 namespace rex {
 namespace ui {

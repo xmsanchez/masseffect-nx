@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include <switch.h>
+#include "me_host_platform.h"
 
 REXCVAR_DEFINE_BOOL(masseffect_physx_no_warnings, false, "Mass Effect",
                     "Drop PhysX SDK warnings/info messages (sub_82AF1E88) instead of formatting them for the game "
@@ -57,8 +57,9 @@ REX_HOOK_RAW(sub_82AF1E88) {
     // block = false) on both scenes until the PhysX threads have run the step. Give the core away on each
     // poll so those threads (same priority 0x3B; with masseffect_exclusive_core 10+K allowed on the main
     // thread's core) can run instead of the spin.
-    // YieldType_WithCoreMigration: a plain yield only hands over to threads already queued on this core.
-    svcSleepThread(YieldType_WithCoreMigration);
+    // On Horizon this is YieldType_WithCoreMigration: a plain yield only hands over to threads already queued on
+    // this core.
+    me::host::YieldToOtherThreads();
     ctx.r3.u64 = 0;
     return;
   }

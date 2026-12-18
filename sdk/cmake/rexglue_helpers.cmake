@@ -90,6 +90,14 @@ function(rexglue_configure_target target_name)
     target_compile_definitions(${target_name} PRIVATE
         REXGLUE_BUILD_CONFIG="$<CONFIG>")
 
+    # rex_app.cpp and the rex/ui headers include imgui.h and renderdoc_app.h, but rexruntime links imgui and
+    # renderdoc privately, so their include paths do not reach the title (the Switch path does the same).
+    if(TARGET imgui AND TARGET renderdoc)
+        target_include_directories(${target_name} PRIVATE
+            $<TARGET_PROPERTY:imgui,INTERFACE_INCLUDE_DIRECTORIES>
+            $<TARGET_PROPERTY:renderdoc,INTERFACE_INCLUDE_DIRECTORIES>)
+    endif()
+
     if(UNIX AND NOT APPLE)
         set_target_properties(${target_name} PROPERTIES
             INSTALL_RPATH "$ORIGIN"

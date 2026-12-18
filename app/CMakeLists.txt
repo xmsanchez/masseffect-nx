@@ -8,6 +8,8 @@
 #     -DREXGLUE_SWITCH_NVK_SDK=<mesa sdk>/opt/devkitpro/portlibs/switch \
 #     -DMASSEFFECT_PREGENERATED_SHADER_DIR=<dir with the SPIR-V .inc files>
 # Output: out/nx/masseffect.nro ("Mass Effect" in the Homebrew Menu).
+#
+# Android (arm64-v8a, NDK Clang): tools/android/build_native.sh (see PORTING_ANDROID.md). Output: libmain.so.
 
 cmake_minimum_required(VERSION 3.25)
 project(masseffect LANGUAGES CXX)
@@ -58,7 +60,14 @@ set(MASSEFFECT_SOURCES
     src/me_pgo.cpp
     src/me_packaged.cpp
 )
-add_executable(masseffect ${MASSEFFECT_SOURCES})
+if(ANDROID)
+    list(APPEND MASSEFFECT_SOURCES src/me_android_jni.cpp)
+    # SDLActivity loads libmain.so (System.loadLibrary("main")); the Gradle wrapper packages it.
+    add_library(masseffect SHARED ${MASSEFFECT_SOURCES})
+    set_target_properties(masseffect PROPERTIES OUTPUT_NAME main)
+else()
+    add_executable(masseffect ${MASSEFFECT_SOURCES})
+endif()
 # Line tables only (no code change) for the app's own sources, so console stack profiles can be resolved to source
 # lines with addr2line; the NRO itself carries no debug sections.
 set_source_files_properties(${MASSEFFECT_SOURCES} PROPERTIES COMPILE_OPTIONS "-g1")
@@ -116,6 +125,11 @@ find_path(MASSEFFECT_XXHASH_INCLUDE xxhash.h
     HINTS "${REXSDK_DIR}/thirdparty/xxHash"
     NO_CMAKE_FIND_ROOT_PATH REQUIRED)
 target_include_directories(masseffect PRIVATE "${MASSEFFECT_XXHASH_INCLUDE}")
+# Not every user inlines it (me_frame_coherence.h calls XXH3_64bits). On Switch the symbols come from the static
+# SDK archives; where rexruntime is a shared library it does not export them, so link xxHash itself.
+if(NOT REXGLUE_PLATFORM_SWITCH AND TARGET xxhash)
+    target_link_libraries(masseffect PRIVATE xxhash)
+endif()
 
 # Link the SDK; ReXGlue's Xenos GPU plugin stays available as a fallback (cvar masseffect_renderer_native=false).
 rexglue_setup_target(masseffect GPU_PLUGINS xenos)
@@ -130,7 +144,7 @@ target_sources(masseffect PRIVATE
 # The SDK compiles itself with these (directory scope), but they do not reach the generated game code, which is
 # built in this directory. GCC's default for GNU C++ is -ffp-contract=fast: it fuses separate PPC fmul/fadd into
 # aarch64 FMA and results drift from the Xbox 360.
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     foreach(target masseffect masseffect_recomp)
         if(TARGET ${target})
             target_compile_options(${target} PRIVATE -ffp-contract=off -fno-strict-aliasing)
@@ -142,7 +156,7 @@ endif()
 # slow-path call after every fsqrt (-1.1 % instructions on the hot functions). Results are identical (no guest
 # code reads the host FP exception flags).
 option(MASSEFFECT_FAST_MATH "-fno-math-errno -fno-trapping-math on the recompiled game code" ON)
-if(MASSEFFECT_FAST_MATH AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND TARGET masseffect_recomp)
+if(MASSEFFECT_FAST_MATH AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND TARGET masseffect_recomp)
     target_compile_options(masseffect_recomp PRIVATE -fno-math-errno -fno-trapping-math)
 endif()
 

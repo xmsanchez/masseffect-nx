@@ -39,7 +39,9 @@ def main():
     if cmd == "check":
         assert build(entries) == data, "round-trip mismatch"
         for name, body in entries:
-            print(f"{len(body):7d}  {name.rstrip(b'\\0').decode()}")
+            # The name is decoded first: a backslash inside an f-string needs Python 3.12.
+            label = name.rstrip(b"\0").decode()
+            print(f"{len(body):7d}  {label}")
         print("round-trip OK")
     elif cmd == "set-map":
         new_map = sys.argv[4].encode()

@@ -36,4 +36,8 @@ void NotifyRingProgress();
 void StartHangWatchdog();
 void HangWatchdogInterval(uint64_t swaps, uint64_t draws);
 
+// GPU busy time measured with timestamps since startup, in nanoseconds (masseffect_native_targets.cpp). Read by the
+// Android overlay to show GPU load (the kgsl sysfs files are denied to apps).
+uint64_t GpuBusyNanos();
+
 }  // namespace me::native

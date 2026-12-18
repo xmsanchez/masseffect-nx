@@ -31,6 +31,16 @@ class DynamicLibrary {
   DynamicLibrary& operator=(DynamicLibrary&& other) noexcept;
 
   bool Load(const std::filesystem::path& path, SymbolResolution mode = SymbolResolution::kLazy);
+  // Takes ownership of a handle opened elsewhere (e.g. by libadrenotools), closing any current one first. It is
+  // released like a loaded library: Close() or the destructor.
+  bool Adopt(void* handle) {
+    if (handle == handle_) {
+      return handle_ != nullptr;
+    }
+    Close();
+    handle_ = handle;
+    return handle_ != nullptr;
+  }
   void Close();
   explicit operator bool() const { return handle_ != nullptr; }
 

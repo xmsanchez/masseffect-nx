@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-#include <switch.h>
+#include "me_host_platform.h"
 #include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/ppc/context.h>
@@ -103,10 +103,10 @@ Cron g_cron[kCount];
 std::atomic<uint64_t> g_cron_frames{0};
 
 inline uint64_t CronTicks() {
-  return armGetSystemTick();  // mrs cntpct_el0 (cntvct_el0 faulted on Horizon)
+  return me::host::SystemTick();  // Horizon: cntpct_el0 (cntvct_el0 faulted)
 }
 inline double CronHz() {
-  return double(armGetSystemTickFreq());
+  return double(me::host::SystemTickFrequency());
 }
 
 void CronReport() {

@@ -37,6 +37,8 @@
 
 #if REX_PLATFORM_ANDROID
 #include <rex/ui/surface_android.h>
+
+#include "frame_generation.h"
 #endif
 #if REX_PLATFORM_GNU_LINUX
 #include <rex/ui/surface_gnulinux.h>
@@ -546,6 +548,11 @@ VulkanPresenter::~VulkanPresenter() {
   // and the vkQueuePresentKHR semaphore wait).
   // This will await completion of all paint submissions also.
   paint_context_.DestroySwapchainAndVulkanSurface();
+#if REX_PLATFORM_ANDROID
+  // Frame generation: its copies were waited for, and the paint submissions sampling its images just were.
+  frame_generator_.reset();
+  generated_images_ = {};
+#endif
 
   // Await completion of the usage of everything before destroying anything
   // (paint submission completion already awaited).
@@ -2026,8 +2033,10 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
   image_create_info.arrayLayers = 1;
   image_create_info.samples = VK_SAMPLE_COUNT_1_BIT;
   image_create_info.tiling = VK_IMAGE_TILING_OPTIMAL;
-  image_create_info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+  // TRANSFER_DST: frame generation writes its generated frames into images of this kind.
+  image_create_info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                            VK_IMAGE_USAGE_STORAGE_BIT;
   image_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   image_create_info.queueFamilyIndexCount = 0;
   image_create_info.pQueueFamilyIndices = nullptr;
@@ -2066,13 +2075,74 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
   return true;
 }
 
+struct VulkanPresenter::GuestOutputSource {
+  std::shared_ptr<GuestOutputImage> image;  // null: no guest output (painted as without one)
+  GuestOutputProperties properties;
+  GuestOutputPaintConfig paint_config;
+};
+
 Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_drawers) {
+#if REX_PLATFORM_ANDROID
+  // UI-thread paints (execute_ui_drawers) stay single: their UI setup must not run twice per tick.
+  const PaintResult result = frame_generator_ && !frame_generator_->failed() && !execute_ui_drawers
+                                 ? PaintWithFrameGeneration()
+                                 : PaintAndPresentImplInner(execute_ui_drawers);
+#else
   const PaintResult result = PaintAndPresentImplInner(execute_ui_drawers);
+#endif
 #if REX_PLATFORM_SWITCH
   TracePresentation(result);
 #endif
   return result;
 }
+
+#if REX_PLATFORM_ANDROID
+Presenter::PaintResult VulkanPresenter::PaintWithFrameGeneration() {
+  GuestOutputSource real;
+  {
+    uint32_t mailbox_index;
+    std::unique_lock<std::mutex> consumer_lock(
+        ConsumeGuestOutput(mailbox_index, &real.properties, &real.paint_config));
+    if (mailbox_index != UINT32_MAX) {
+      real.image = guest_output_images_[mailbox_index].image;
+    }
+  }
+  // Only a frame not painted before gets a generated one in front of it (a repaint of the same frame not).
+  if (!real.image || real.properties.sequence == last_generated_sequence_) {
+    return PaintAndPresentImplInner(false, &real);
+  }
+  last_generated_sequence_ = real.properties.sequence;
+
+  GeneratedImage& generated = generated_images_[next_generated_image_];
+  // Nothing may still sample the image that is about to be overwritten or replaced.
+  paint_context_.submission_tracker.AwaitSubmissionCompletion(generated.last_paint_submission);
+  const VkExtent2D extent = real.image->extent();
+  if (!generated.image || generated.image->extent().width != extent.width ||
+      generated.image->extent().height != extent.height) {
+    generated.image = GuestOutputImage::Create(vulkan_device_, extent.width, extent.height);
+  }
+  if (!generated.image ||
+      !frame_generator_->Generate(real.image->image(), generated.image->image(), extent)) {
+    return PaintAndPresentImplInner(false, &real);
+  }
+
+  GuestOutputSource in_between = real;
+  in_between.image = generated.image;
+  const PaintResult generated_result = PaintAndPresentImplInner(false, &in_between);
+  if (generated_result != PaintResult::kPresented && generated_result != PaintResult::kPresentedSuboptimal) {
+    return generated_result;
+  }
+  generated.last_paint_submission = paint_context_.guest_output_image_paint_last_submission;
+  next_generated_image_ = (next_generated_image_ + 1) % kGuestOutputGeneratedImageCount;
+  FrameGenerator::CountPresentedGeneratedFrame();
+  // With a FIFO swapchain both are queued: each is shown for one refresh.
+  const PaintResult real_result = PaintAndPresentImplInner(false, &real);
+  if (real_result == PaintResult::kPresented && generated_result == PaintResult::kPresentedSuboptimal) {
+    return PaintResult::kPresentedSuboptimal;
+  }
+  return real_result;
+}
+#endif  // REX_PLATFORM_ANDROID
 
 namespace {
 int64_t SteadyNowNs() {
@@ -2150,7 +2220,8 @@ void VulkanPresenter::TracePresentation(PaintResult result) {
 #endif
 }
 
-Presenter::PaintResult VulkanPresenter::PaintAndPresentImplInner(bool execute_ui_drawers) {
+Presenter::PaintResult VulkanPresenter::PaintAndPresentImplInner(bool execute_ui_drawers,
+                                                                  const GuestOutputSource* source) {
   // First mark of the fine-grained breakdown. With the switch off this is just a bool.
   uint64_t profile = PaintedNow();
 
@@ -2330,7 +2401,12 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImplInner(bool execute_ui
   GuestOutputProperties guest_output_properties;
   GuestOutputPaintConfig guest_output_paint_config;
   std::shared_ptr<GuestOutputImage> guest_output_image;
-  {
+  if (source) {
+    // Already taken from the mailbox by the caller (frame generation), or a generated frame.
+    guest_output_properties = source->properties;
+    guest_output_paint_config = source->paint_config;
+    guest_output_image = source->image;
+  } else {
     uint32_t guest_output_mailbox_index;
     std::unique_lock<std::mutex> guest_output_consumer_lock(ConsumeGuestOutput(
         guest_output_mailbox_index, &guest_output_properties, &guest_output_paint_config));
@@ -3340,6 +3416,9 @@ bool VulkanPresenter::InitializeSurfaceIndependent() {
     return false;
   }
 
+#if REX_PLATFORM_ANDROID
+  frame_generator_ = FrameGenerator::Create(vulkan_device_);
+#endif
   return InitializeCommonSurfaceIndependent();
 }
 

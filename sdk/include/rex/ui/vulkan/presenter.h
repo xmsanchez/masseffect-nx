@@ -20,6 +20,7 @@
 #include <vector>
 
 #include <rex/assert.h>
+#include <rex/platform.h>
 #include <rex/ui/presenter.h>
 #include <rex/ui/surface.h>
 #include <rex/ui/vulkan/device.h>
@@ -28,6 +29,9 @@
 #include <rex/ui/vulkan/ui_samplers.h>
 
 namespace rex {
+namespace ui::vulkan {
+class FrameGenerator;  // frame_generation.h (Android)
+}  // namespace ui::vulkan
 namespace ui {
 namespace vulkan {
 
@@ -68,6 +72,10 @@ class VulkanPresenter final : public Presenter {
   // images inside the presenter, different versions may be given even every
   // invocation), to avoid recreation of dependent objects every frame.
   static constexpr size_t kMaxActiveGuestOutputImageVersions = kGuestOutputMailboxSize;
+
+  // Images painting keeps descriptors for: the mailbox's, plus the two frame generation alternates between.
+  static constexpr size_t kGuestOutputGeneratedImageCount = 2;
+  static constexpr size_t kGuestOutputPaintRefCount = kGuestOutputMailboxSize + kGuestOutputGeneratedImageCount;
 
   static constexpr VkFormat kGuestOutputFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
   // The guest output is expected to be acquired and released in this state by
@@ -150,8 +158,15 @@ class VulkanPresenter final : public Presenter {
   PaintResult PaintAndPresentImpl(bool execute_ui_drawers) override;
 
  private:
-  // The paint itself; PaintAndPresentImpl wraps it with the Switch presentation trace.
-  PaintResult PaintAndPresentImplInner(bool execute_ui_drawers);
+  // What to paint when the caller already took it from the mailbox (Android frame generation).
+  struct GuestOutputSource;
+  // The paint itself; PaintAndPresentImpl wraps it with the Switch presentation trace. With `source` null it
+  // takes the latest frame from the mailbox; otherwise it paints `source`.
+  PaintResult PaintAndPresentImplInner(bool execute_ui_drawers, const GuestOutputSource* source = nullptr);
+#if REX_PLATFORM_ANDROID
+  // Android frame generation: for a new frame, the generated one between it and the previous, then it.
+  PaintResult PaintWithFrameGeneration();
+#endif
   // Switch: one log line per second for 30 s around a lost or recovered presentation.
   void ArmPresentationTrace(const char* why);
   void TracePresentation(PaintResult result);
@@ -343,7 +358,7 @@ class VulkanPresenter final : public Presenter {
       kGuestOutputDescriptorSetGuestOutput0Sampled,
 
       kGuestOutputDescriptorSetIntermediate0Sampled =
-          kGuestOutputDescriptorSetGuestOutput0Sampled + kGuestOutputMailboxSize,
+          kGuestOutputDescriptorSetGuestOutput0Sampled + kGuestOutputPaintRefCount,
 
       kGuestOutputDescriptorSetCount =
           kGuestOutputDescriptorSetIntermediate0Sampled + kMaxGuestOutputPaintEffects - 1,
@@ -440,7 +455,7 @@ class VulkanPresenter final : public Presenter {
     // the reference is not in this array yet, the most outdated reference, if
     // needed, is replaced with the new one, awaiting the usage completion of
     // the last paint usage.
-    std::array<std::pair<uint64_t, std::shared_ptr<GuestOutputImage>>, kGuestOutputMailboxSize>
+    std::array<std::pair<uint64_t, std::shared_ptr<GuestOutputImage>>, kGuestOutputPaintRefCount>
         guest_output_image_paint_refs;
     // The latest submission index at which any guest output image was drawn.
     uint64_t guest_output_image_paint_last_submission = 0;
@@ -535,6 +550,20 @@ class VulkanPresenter final : public Presenter {
   // destruction.
   uint64_t guest_output_image_next_version_ = 0;
   std::array<GuestOutputImageInstance, kGuestOutputMailboxSize> guest_output_images_;
+
+#if REX_PLATFORM_ANDROID
+  // Android frame generation (frame_generation.h); null when off. Painting only (paint thread / mode lock).
+  // shared_ptr: its deleter is bound in the .cpp, so this header needs no complete FrameGenerator.
+  std::shared_ptr<FrameGenerator> frame_generator_;
+  struct GeneratedImage {
+    std::shared_ptr<GuestOutputImage> image;
+    // Paint submission that last sampled it: awaited before it is written again or destroyed.
+    uint64_t last_paint_submission = 0;
+  };
+  std::array<GeneratedImage, kGuestOutputGeneratedImageCount> generated_images_;
+  uint32_t next_generated_image_ = 0;
+  uint64_t last_generated_sequence_ = 0;
+#endif
   VulkanSubmissionTracker guest_output_image_refresher_submission_tracker_;
   /*
    * With present_sealed_lazy_refresh, instead of sealing with an empty submission on every

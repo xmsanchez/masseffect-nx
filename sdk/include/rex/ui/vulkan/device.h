@@ -69,6 +69,8 @@ class VulkanDevice {
     uint32_t maxPerStageDescriptorStorageBuffers = 4;
     uint32_t maxPerStageDescriptorSampledImages = 16;
     uint32_t maxPerStageResources = 128;
+    uint32_t maxBoundDescriptorSets = 4;
+    uint32_t maxPushConstantsSize = 128;
     uint32_t maxVertexOutputComponents = 64;
     uint32_t maxTessellationEvaluationOutputComponents = 64;
     uint32_t maxGeometryInputComponents = 64;
@@ -107,6 +109,8 @@ class VulkanDevice {
     bool sampleRateShading = false;
     bool depthClamp = false;
     bool fillModeNonSolid = false;
+    // BC1-BC5 (DXT) sampling. Desktop and Adreno have it, Arm Mali does not.
+    bool textureCompressionBC = false;
     bool samplerAnisotropy = false;
     bool occlusionQueryPrecise = false;
     bool pipelineStatisticsQuery = false;
@@ -223,6 +227,10 @@ class VulkanDevice {
     bool ext_1_3_KHR_dynamic_rendering = false;  // #55
     // Native renderer (dynamic blending and color write masks).
     bool ext_EXT_extended_dynamic_state3 = false;  // #456
+    // Android frame generation (frame_generation.cpp): images shared with Bloodframe as AHardwareBuffers.
+    // Requested only when framegen_lsfg_dll is set.
+    bool ext_ANDROID_external_memory_android_hardware_buffer = false;  // #130
+    bool ext_EXT_queue_family_foreign = false;                         // #127
   };
 
   const Extensions& extensions() const { return extensions_; }

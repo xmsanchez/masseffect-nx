@@ -2808,12 +2808,27 @@ class DrawsVulkanImpl final : public DrawsVulkan {
          "descriptorBindingSampledImageUpdateAfterBind"},
         {properties.descriptorBindingUpdateUnusedWhilePending,
          "descriptorBindingUpdateUnusedWhilePending"},
+        // Textures are uploaded as BC1-BC5 blocks without conversion (TextureFormatFor).
+        {properties.textureCompressionBC, "textureCompressionBC (BC1-BC5 textures; Arm Mali GPUs lack it)"},
+        // Sets 0-3 heaps, set 4 constants, and a 24-byte push-constant range.
+        {properties.maxBoundDescriptorSets >= 5, "maxBoundDescriptorSets >= 5"},
+        {properties.maxPushConstantsSize >= 24, "maxPushConstantsSize >= 24"},
     };
+    REXLOG_INFO("[native] C6: Vulkan {}.{}.{} on '{}': {} bound descriptor sets, BC textures {}",
+                VK_VERSION_MAJOR(properties.apiVersion), VK_VERSION_MINOR(properties.apiVersion),
+                VK_VERSION_PATCH(properties.apiVersion), properties.deviceName,
+                properties.maxBoundDescriptorSets, properties.textureCompressionBC ? "supported" : "NOT supported");
+    bool missing_any = false;
     for (const auto& [present, name] : requirements) {
       if (!present) {
-        REXLOG_ERROR("[native] C6: the Vulkan device does not have {}: nothing is drawn", name);
-        return false;
+        REXLOG_ERROR("[native] C6: the Vulkan device does not have {}", name);
+        missing_any = true;
       }
+    }
+    if (missing_any) {
+      REXLOG_ERROR("[native] C6: the device ('{}', Vulkan API {}.{}) lacks what the native renderer needs: nothing is drawn",
+                   properties.deviceName, VK_VERSION_MAJOR(properties.apiVersion), VK_VERSION_MINOR(properties.apiVersion));
+      return false;
     }
     buffer_address_ = reinterpret_cast<FnBufferAddress>(
         deferred::Proc(vulkan_device_->vulkan_instance()->functions().vkGetDeviceProcAddr, device_, "vkGetBufferDeviceAddress"));
@@ -8366,8 +8381,8 @@ class DrawsVulkanImpl final : public DrawsVulkan {
     // Cold-start test (masseffect_cold_startup): a separate file that the test cycle deletes first, so the
     // run starts with no pipeline cache and no prewarm list, without touching the normal cache.
     if (REXCVAR_GET(masseffect_cold_startup))
-      return rex::filesystem::GetExecutableFolder() / kFolderCache / "cold.bin";
-    return rex::filesystem::GetExecutableFolder() / kFolderCache / kFilePipelines;
+      return me::packaged::AppFolder() / kFolderCache / "cold.bin";
+    return me::packaged::AppFolder() / kFolderCache / kFilePipelines;
   }
 
   static void ReadWholeFile(const std::filesystem::path& path, std::vector<uint8_t>& data) {
@@ -8451,7 +8466,7 @@ class DrawsVulkanImpl final : public DrawsVulkan {
     // An explicit new diagnostic cache must not import the legacy shared files.
     const char* const diagnostic_path = std::getenv("MASSEFFECT_NATIVE_PIPELINE_CACHE_PATH");
     if (diagnostic_path && *diagnostic_path) return;
-    const std::filesystem::path folder = rex::filesystem::GetExecutableFolder();
+    const std::filesystem::path folder = me::packaged::AppFolder();
     ReadWholeFile(folder / kFileCacheOld, cache);
     ReadWholeFile(folder / kFileOldList, list);
     old_files_ = !cache.empty() || !list.empty();
@@ -8757,7 +8772,7 @@ class DrawsVulkanImpl final : public DrawsVulkan {
       std::filesystem::rename(temporal, path, error);
     }
     if (!error && old_files_) {
-      const std::filesystem::path folder = rex::filesystem::GetExecutableFolder();
+      const std::filesystem::path folder = me::packaged::AppFolder();
       std::error_code no_importance;
       std::filesystem::remove(folder / kFileCacheOld, no_importance);
       std::filesystem::remove(folder / kFileOldList, no_importance);

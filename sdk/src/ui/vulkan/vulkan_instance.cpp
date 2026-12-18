@@ -39,6 +39,60 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyInstance(VkInstance instance,
 }
 #endif  // REX_PLATFORM_SWITCH
 
+#if REX_PLATFORM_ANDROID
+#include <dlfcn.h>
+
+#include <atomic>
+#include <cstdlib>
+
+#include <adrenotools/driver.h>
+#include <rex/filesystem.h>
+
+namespace {
+
+// Which Vulkan driver this process opened, for the launcher's overlay (read through RexVulkanDriverState). An atomic
+// and not an environment variable: other threads (the overlay's, the driver's) may read the environment meanwhile.
+enum : int { kDriverNotYet = 0, kDriverSystem = 1, kDriverCustom = 2, kDriverSystemFallback = 3 };
+std::atomic<int> g_vulkan_driver_state{kDriverNotYet};
+
+// A custom driver chosen in the launcher (MassEffectActivity sets both variables before SDL_main, and only for a
+// folder inside the app's files/gpu_drivers). Returns the libadrenotools handle of a private libvulkan instance whose
+// HAL is that driver, or nullptr.
+void* OpenCustomVulkanDriver() {
+  const char* dir = std::getenv("REX_VULKAN_DRIVER_DIR");
+  const char* name = std::getenv("REX_VULKAN_DRIVER_NAME");
+  if (!dir || !*dir || !name || !*name) {
+    return nullptr;
+  }
+  // libadrenotools loads its hook libraries from here: it must be the app's nativeLibraryDir, which is where
+  // librexruntime.so itself lives on Android.
+  const std::string hook_dir = rex::filesystem::GetExecutableFolder().string();
+  if (hook_dir.empty()) {
+    REXLOG_ERROR("Custom Vulkan driver {}: the native library folder is unknown; using the system driver", name);
+    return nullptr;
+  }
+  // Both folders are concatenated with file names inside libadrenotools: they need the trailing slash.
+  const std::string hook_dir_slash = hook_dir.back() == '/' ? hook_dir : hook_dir + "/";
+  const std::string driver_dir(dir);
+  const std::string driver_dir_slash = driver_dir.back() == '/' ? driver_dir : driver_dir + "/";
+  void* handle = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, nullptr, hook_dir_slash.c_str(),
+                                            driver_dir_slash.c_str(), name, nullptr, nullptr);
+  if (!handle) {
+    REXLOG_ERROR("Custom Vulkan driver {} from {} could not be opened ({}); using the system driver", name, driver_dir,
+                 dlerror() ? "dlopen failed" : "libadrenotools returned no handle");
+    return nullptr;
+  }
+  REXLOG_INFO("Custom Vulkan driver {} from {} (libadrenotools, hooks in {})", name, driver_dir, hook_dir);
+  return handle;
+}
+
+}  // namespace
+
+extern "C" int RexVulkanDriverState(void) {
+  return g_vulkan_driver_state.load(std::memory_order_relaxed);
+}
+#endif  // REX_PLATFORM_ANDROID
+
 namespace rex {
 namespace ui {
 namespace vulkan {
@@ -94,7 +148,20 @@ std::unique_ptr<VulkanInstance> VulkanInstance::Create(const bool with_surface,
   ifn.vkDestroyInstance = &::vkDestroyInstance;
   loader_loaded = true;
 #else
+#if REX_PLATFORM_ANDROID
+  const bool custom_requested = std::getenv("REX_VULKAN_DRIVER_NAME") && *std::getenv("REX_VULKAN_DRIVER_NAME");
+  if (void* custom = OpenCustomVulkanDriver()) {
+    loader_loaded = vulkan_instance->loader_.Adopt(custom);
+  }
+  if (loader_loaded) {
+    g_vulkan_driver_state.store(kDriverCustom, std::memory_order_relaxed);
+  } else {
+    loader_loaded = vulkan_instance->loader_.Load(platform::lib_names::kVulkanLoader);
+    g_vulkan_driver_state.store(custom_requested ? kDriverSystemFallback : kDriverSystem, std::memory_order_relaxed);
+  }
+#else
   loader_loaded = vulkan_instance->loader_.Load(platform::lib_names::kVulkanLoader);
+#endif
   if (!loader_loaded) {
     REXLOG_ERROR("Failed to load {}", platform::lib_names::kVulkanLoader);
     return nullptr;

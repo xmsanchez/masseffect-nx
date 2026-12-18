@@ -28,6 +28,9 @@ if(REXGLUE_PLATFORM_SWITCH)
     list(APPEND REXUI_CORE_SOURCES
         window_switch.cpp
         windowed_app_context_switch.cpp)
+else()
+    # No-op profiler hooks, log folder and input_xbox_layout for title code shared with the Switch build.
+    list(APPEND REXUI_CORE_SOURCES platform_perf_fallback.cpp)
 endif()
 
 # Optional overlay dialogs
@@ -85,6 +88,12 @@ elseif(APPLE)
     set(REXUI_PLATFORM_SOURCES
         surface_mac.cpp
     )
+elseif(ANDROID)
+    # ANativeWindow surface is header-only (rex/ui/surface_android.h, Milestone 3).
+    # Frame generation (LSFG through Bloodframe, dlopened at run time).
+    set(REXUI_PLATFORM_SOURCES
+        vulkan/frame_generation.cpp
+    )
 else()
     set(REXUI_PLATFORM_SOURCES
         surface_gnulinux.cpp
@@ -130,6 +139,13 @@ if(NOT REXGLUE_PLATFORM_SWITCH)
     target_link_libraries(rexui PUBLIC SDL3::SDL3)
 endif()
 target_link_libraries(rexui PRIVATE utf8cpp)
+if(ANDROID)
+    # Custom Vulkan driver loading (vulkan_instance.cpp). Its hook libraries are built by sdk/thirdparty.
+    target_link_libraries(rexui PRIVATE adrenotools)
+    # Frame generation: AHardwareBuffer (libnativewindow) and only the header of Bloodframe's C API.
+    target_link_libraries(rexui PRIVATE nativewindow)
+    target_include_directories(rexui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../thirdparty/bloodframe/android")
+endif()
 
 if(REXGLUE_FIDELITYFX_SOURCE_DIR AND EXISTS "${REXGLUE_FIDELITYFX_SOURCE_DIR}/sdk/include")
     target_include_directories(rexui PRIVATE
@@ -168,7 +184,9 @@ if(REXGLUE_USE_VULKAN)
 endif()
 
 # Platform-specific dependencies
-if(UNIX AND NOT APPLE)
+if(ANDROID)
+    target_link_libraries(rexui PUBLIC android log)
+elseif(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(X11_XCB REQUIRED x11-xcb)
     # Required, not optional: vulkan/api.h pulls in <wayland-client.h> on every

@@ -102,6 +102,11 @@ elseif(UNIX)
         system_posix.cpp
         threading_posix.cpp
     )
+    if(ANDROID)
+        # bionic has no ucontext: fiber_posix.cpp compiles to nothing there and the
+        # AArch64 assembly switch used on Horizon provides the Fiber backend.
+        target_sources(rexcore PRIVATE fiber_switch.cpp)
+    endif()
 endif()
 
 # Xenos data-format layer (stateless; headers under include/rex/graphics/).
@@ -128,6 +133,9 @@ target_include_directories(rexcore PRIVATE
 
 if(APPLE)
     target_link_libraries(rexcore PRIVATE pthread)
+elseif(ANDROID)
+    # pthread, rt and dl live in bionic's libc/libdl; there is no librt.
+    target_link_libraries(rexcore PRIVATE log android)
 elseif(UNIX)
     target_link_libraries(rexcore PRIVATE pthread rt dl)
 endif()

@@ -173,4 +173,62 @@ int RexSwitchCurrentCore(void);
 }
 #endif
 
-#endif  /* __SWITCH__ */
+#elif defined(__linux__)  /* Android and other Linux hosts */
+
+/*
+ * App code shared with the Switch build (the native renderer's helper threads) asks for Horizon cores and
+ * priority bands. Neither translates: Horizon cores 0-3 are equal, while on a big.LITTLE phone low core numbers
+ * are the little cores, and the 0x2B..0x3B bands have no Linux meaning. So the setters change nothing and report
+ * "not accepted" (callers already log that and carry on); the core query is real.
+ */
+#include <errno.h>
+#include <sched.h>
+#include <stdbool.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#define REX_SWITCH_PRIO_AUDIO   0x2B
+#define REX_SWITCH_PRIO_PRESENT 0x2C
+#define REX_SWITCH_PRIO_GUEST   0x3B
+
+/*
+ * One exception: a band at or below the guest's (0x3B..0x3F) is accepted, because "lower than the game" does
+ * translate. Background helpers (pipeline prewarm, shader preload) loop over these and compile nothing when none
+ * is accepted. 0x3B keeps the thread as it is; each band below adds 3 to its nice value (0x3F: +12). Raising a
+ * priority is still refused. RexSwitchSetCurrentThreadPriority (every guest thread) stays a no-op.
+ */
+static inline bool RexSwitchSetCurrentThreadPriorityOk(int priority) {
+  if (priority < REX_SWITCH_PRIO_GUEST || priority > 0x3F) {
+    return false;
+  }
+  if (priority == REX_SWITCH_PRIO_GUEST) {
+    return true;
+  }
+  const id_t tid = (id_t)syscall(SYS_gettid);
+  errno = 0;
+  const int current = getpriority(PRIO_PROCESS, tid);
+  if (current == -1 && errno != 0) {
+    return false;
+  }
+  int nice_value = current + 3 * (priority - REX_SWITCH_PRIO_GUEST);
+  if (nice_value > 19) {
+    nice_value = 19;
+  }
+  return setpriority(PRIO_PROCESS, tid, nice_value) == 0;
+}
+static inline void RexSwitchSetCurrentThreadPriority(int priority) {
+  (void)priority;
+}
+static inline bool RexSwitchSetCurrentThreadCore(int core) {
+  return core < 0;  /* -1 = "back to the default core": already the case */
+}
+static inline bool RexSwitchPinCurrentThreadToCore(int core) {
+  (void)core;
+  return false;
+}
+static inline int RexSwitchCurrentCore(void) {
+  return sched_getcpu();
+}
+
+#endif  /* __SWITCH__ / __linux__ */

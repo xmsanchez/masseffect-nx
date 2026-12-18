@@ -257,8 +257,14 @@ endif()
 #=============================================================================
 if(NOT REXGLUE_PLATFORM_SWITCH)  # libnx backends replace SDL3 on Switch
 set(SDL_INSTALL ON CACHE BOOL "" FORCE)
-set(SDL_SHARED OFF CACHE BOOL "" FORCE)
-set(SDL_STATIC ON CACHE BOOL "" FORCE)
+if(ANDROID)
+    # SDLActivity loads libSDL3.so with System.loadLibrary, so it must be shared.
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+else()
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+endif()
 set(SDL_TEST OFF CACHE BOOL "" FORCE)
 set(SDL_UNIX_CONSOLE_BUILD ON CACHE BOOL "" FORCE)
 
@@ -302,7 +308,11 @@ set(SDL_DUMMYVIDEO OFF CACHE BOOL "" FORCE)
 
 # Linux video and audio backends. Both video drivers are always built so the
 # one in use stays a runtime choice.
-if(UNIX AND NOT APPLE)
+if(ANDROID)
+    # SDL's Android video/audio/joystick backends are selected by SDL itself.
+    set(SDL_X11               OFF CACHE BOOL "" FORCE)
+    set(SDL_WAYLAND           OFF CACHE BOOL "" FORCE)
+elseif(UNIX AND NOT APPLE)
     set(SDL_X11               ON  CACHE BOOL "" FORCE)
     set(SDL_WAYLAND           ON  CACHE BOOL "" FORCE)
     set(SDL_ALSA              ON  CACHE BOOL "" FORCE)
@@ -315,6 +325,20 @@ endif()
 
 add_subdirectory(sdl3)
 endif()  # NOT REXGLUE_PLATFORM_SWITCH
+
+#=============================================================================
+# libadrenotools - loads a user-imported Vulkan driver (Turnip) on Adreno (Android only)
+#=============================================================================
+# vulkan_instance.cpp opens libvulkan through it when the launcher selected a custom driver. The library is static
+# (BUILD_SHARED_LIBS is OFF above); its four hook libraries are SHARED by their own CMake and must keep their exact
+# names, because libadrenotools dlopens them by name from nativeLibraryDir: no d/rd postfixes.
+if(ANDROID)
+    # In "all": the hooks are loaded at run time, nothing links them, and Gradle packages them from the output folder.
+    add_subdirectory(libadrenotools)
+    foreach(hook IN ITEMS hook_impl main_hook file_redirect_hook gsl_alloc_hook)
+        set_target_properties(${hook} PROPERTIES DEBUG_POSTFIX "" RELWITHDEBINFO_POSTFIX "")
+    endforeach()
+endif()
 
 #=============================================================================
 # DXC API headers (vendored from DirectXShaderCompiler, runtime-loaded)

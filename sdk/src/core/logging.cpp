@@ -44,6 +44,10 @@
 #else
 #include <spdlog/sinks/stdout_sinks.h>
 #endif
+#if REX_PLATFORM_ANDROID
+// stdout/stderr go nowhere in an Android app: the console sink is logcat.
+#include <spdlog/sinks/android_sink.h>
+#endif
 
 REXCVAR_DEFINE_STRING(log_network, "", "Log",
                       "Switch: also send every log line (and stdout/stderr, e.g. NVK's messages) over TCP to this "
@@ -180,11 +184,15 @@ LogConfig g_config;
 
 std::filesystem::path NextSequentialLogPath(const std::filesystem::path& logs_dir,
                                             std::string_view app_name) {
-  std::filesystem::create_directories(logs_dir);
+  // An unwritable folder (e.g. next to the binary on Android) must not throw out of logging setup:
+  // the caller then runs without a file sink.
+  std::error_code ec;
+  std::filesystem::create_directories(logs_dir, ec);
+  if (ec)
+    return {};
 
   int max_seq = 0;
   std::string prefix = std::string(app_name) + "_";
-  std::error_code ec;
   for (const auto& entry : std::filesystem::directory_iterator(logs_dir, ec)) {
     if (!entry.is_regular_file())
       continue;
@@ -323,6 +331,8 @@ void InitLoggingEarly() {
 
 #if REX_PLATFORM_WIN32
   auto sink = std::make_shared<spdlog::sinks::msvc_sink_mt>();
+#elif REX_PLATFORM_ANDROID
+  auto sink = std::make_shared<spdlog::sinks::android_sink_mt>("rexglue");
 #else
   auto sink = std::make_shared<spdlog::sinks::stdout_sink_mt>();
 #endif
@@ -382,12 +392,22 @@ void InitLogging(const LogConfig& config) {
 #endif
 
   // Console sink (stdout, colored). Intended for console-subsystem processes.
+#if REX_PLATFORM_ANDROID
+  // Always logcat on Android, whatever log_to_console says (stdout is discarded there).
+  {
+    auto sink = std::make_shared<spdlog::sinks::android_sink_mt>("rexglue");
+    sink->set_level(spdlog::level::trace);
+    sink->set_pattern("[%n] %v");  // logcat adds its own time, level and thread id
+    g_console_sink = sink;
+  }
+#else
   if (config.log_to_console) {
     auto sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
     sink->set_level(spdlog::level::trace);
     sink->set_pattern(config.console_pattern);
     g_console_sink = sink;
   }
+#endif
 
   // File sink (rotating) with sequential naming fallback
   std::string resolved_path;
@@ -415,13 +435,23 @@ void InitLogging(const LogConfig& config) {
       g_file_sink_nonblocking = true;
     }
   }
+  // Reported after the loggers are rebuilt (g_mutex is held here, the REXLOG macros could re-enter it).
+  std::string file_sink_error;
+  if (!config.log_file && !config.app_name.empty() && resolved_path.empty()) {
+    file_sink_error = "could not create the log folder " +
+                      (config.log_dir.empty() ? std::string("logs") : config.log_dir);
+  }
   if (!resolved_path.empty() && !g_file_sink) {
-    auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-        resolved_path, static_cast<size_t>(REXCVAR_GET(log_max_file_size_mb)) * 1024 * 1024,
-        static_cast<size_t>(REXCVAR_GET(log_max_files)), false);
-    sink->set_level(spdlog::level::trace);
-    sink->set_pattern(config.file_pattern);
-    g_file_sink = sink;
+    try {
+      auto sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+          resolved_path, static_cast<size_t>(REXCVAR_GET(log_max_file_size_mb)) * 1024 * 1024,
+          static_cast<size_t>(REXCVAR_GET(log_max_files)), false);
+      sink->set_level(spdlog::level::trace);
+      sink->set_pattern(config.file_pattern);
+      g_file_sink = sink;
+    } catch (const spdlog::spdlog_ex& error) {
+      file_sink_error = error.what();
+    }
   }
 
   g_extra_sinks = config.extra_sinks;
@@ -481,6 +511,9 @@ void InitLogging(const LogConfig& config) {
     } else if (REXCVAR_GET(log_nonblocking) && !resolved_path.empty()) {
       core_logger->warn("[log] log_nonblocking: the non-blocking sink could not start; using the synchronous "
                         "file sink");
+    }
+    if (!file_sink_error.empty()) {
+      core_logger->warn("[log] no log file ({}): logging to the console only", file_sink_error);
     }
   }
 }
