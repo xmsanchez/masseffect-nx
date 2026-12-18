@@ -197,6 +197,8 @@ elseif(REXGLUE_PLATFORM_ANDROID)
         message(FATAL_ERROR "The Android build supports arm64-v8a only (found ${REX_TARGET_PROCESSOR})")
     endif()
     set(REX_PLATFORM "android-arm64")
+    # Snapdragon / Adreno 7xx+ devices support ARMv8.2-A, LSE hardware atomics, FP16, and dotprod.
+    add_compile_options(-march=armv8.2-a+lse+fp16+dotprod)
 elseif(UNIX AND NOT APPLE)
     if(REX_TARGET_PROCESSOR MATCHES "AMD64|x86_64")
         set(REX_PLATFORM "linux-amd64")

@@ -38,9 +38,10 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only")
 #include <pthread.h>
 #include <semaphore.h>
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || REX_PLATFORM_ANDROID
 #include <cstdio>
-
+#endif
+#if defined(__APPLE__)
 #include <fcntl.h>
 #endif
 #if defined(__SWITCH__)
@@ -1976,4 +1977,100 @@ static void signal_handler(int signal, siginfo_t* /*info*/, void* /*context*/) {
   }
 }
 
+#if REX_PLATFORM_ANDROID
+namespace {
+
+struct AndroidClusterMasks {
+  uint64_t perf_mask = 0;
+  uint64_t eff_mask = 0;
+  uint64_t min_val = 0;
+  uint64_t max_val = 0;
+  const char* metric = "cpu_capacity";
+};
+
+uint64_t ReadSysfsUInt64(const char* path) {
+  FILE* f = std::fopen(path, "r");
+  if (!f) {
+    return 0;
+  }
+  unsigned long long val = 0;
+  const int n = std::fscanf(f, "%llu", &val);
+  std::fclose(f);
+  return n == 1 ? uint64_t(val) : 0;
+}
+
+const AndroidClusterMasks& GetAndroidClusterMasks() {
+  static AndroidClusterMasks masks;
+  static std::once_flag once;
+  std::call_once(once, []() {
+    auto probe = [&](const char* fmt, const char* metric_name) -> bool {
+      uint64_t values[64] = {};
+      uint32_t count = 0;
+      uint64_t min_v = std::numeric_limits<uint64_t>::max();
+      uint64_t max_v = 0;
+      char path[128];
+      for (int cpu = 0; cpu < 64; ++cpu) {
+        std::snprintf(path, sizeof(path), fmt, cpu);
+        const uint64_t v = ReadSysfsUInt64(path);
+        if (v > 0) {
+          values[cpu] = v;
+          min_v = std::min(min_v, v);
+          max_v = std::max(max_v, v);
+          ++count;
+        }
+      }
+      if (count < 2) {
+        return false;
+      }
+      masks.min_val = min_v;
+      masks.max_val = max_v;
+      masks.metric = metric_name;
+      if (max_v > min_v) {
+        for (int cpu = 0; cpu < 64; ++cpu) {
+          if (values[cpu] == 0) continue;
+          if (values[cpu] > min_v) {
+            masks.perf_mask |= (uint64_t(1) << cpu);
+          } else {
+            masks.eff_mask |= (uint64_t(1) << cpu);
+          }
+        }
+      }
+      return true;
+    };
+    if (!probe("/sys/devices/system/cpu/cpu%d/cpu_capacity", "cpu_capacity")) {
+      probe("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", "cpuinfo_max_freq");
+    }
+    if (masks.perf_mask || masks.eff_mask) {
+      REXLOG_INFO("[thread] Android CPU masks ({}): perf={:#x}, eff={:#x} (range {}..{})",
+                  masks.metric, masks.perf_mask, masks.eff_mask, masks.min_val, masks.max_val);
+    }
+  });
+  return masks;
+}
+
+}  // namespace
+
+void PinCurrentThreadToPerformanceCores(bool performance) {
+  const AndroidClusterMasks& masks = GetAndroidClusterMasks();
+  const uint64_t mask = performance ? masks.perf_mask : masks.eff_mask;
+  if (!mask) {
+    return;
+  }
+  cpu_set_t cpu_set;
+  CPU_ZERO(&cpu_set);
+  for (int cpu = 0; cpu < 64; ++cpu) {
+    if (mask & (uint64_t(1) << cpu)) {
+      CPU_SET(cpu, &cpu_set);
+    }
+  }
+  sched_setaffinity(0, sizeof(cpu_set_t), &cpu_set);
+}
+#endif
+
 }  // namespace rex::thread
+
+#if REX_PLATFORM_ANDROID
+extern "C" void RexAndroidPinCurrentThread(int performance) {
+  rex::thread::PinCurrentThreadToPerformanceCores(performance != 0);
+}
+#endif

@@ -1886,6 +1886,9 @@ void Presenter::PaintFromPaintThread() {
 }
 
 void Presenter::PaintThreadMain() {
+#if REX_PLATFORM_ANDROID
+  rex::thread::PinCurrentThreadToPerformanceCores(true);
+#endif
 #if REX_PLATFORM_SWITCH
   const int32_t priority = REXCVAR_GET(present_thread_priority);
   if (priority >= 0x1C && priority <= 0x3B) {

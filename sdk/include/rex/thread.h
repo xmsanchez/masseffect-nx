@@ -87,6 +87,14 @@ uint32_t logical_processor_count();
 // Must be called at startup before attempting to set thread affinity.
 void EnableAffinityConfiguration();
 
+// Pins the calling thread to performance (Big+Prime) or efficiency (Little) cores on asymmetric Android SoCs.
+// No-op on symmetric SoCs, non-Android platforms, or if sysfs capacity/frequency cannot be read.
+#if REX_PLATFORM_ANDROID
+void PinCurrentThreadToPerformanceCores(bool performance);
+#else
+inline void PinCurrentThreadToPerformanceCores(bool) {}
+#endif
+
 // Gets a stable thread-specific ID, but may not be. Use for informative
 // purposes only.
 uint32_t current_thread_system_id();

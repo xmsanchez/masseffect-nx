@@ -38,6 +38,8 @@ class FrameGenerationTest {
                 "--vulkan_allow_present_mode_immediate=false",
                 "--vulkan_allow_present_mode_mailbox=false",
                 "--vulkan_allow_present_mode_fifo_relaxed=false",
+                "--present_own_thread=true",
+                "--present_thread_wait_media_max_us=0",
             ),
             arguments,
         )

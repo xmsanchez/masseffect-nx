@@ -198,6 +198,16 @@ int RexSwitchCurrentCore(void);
  * is accepted. 0x3B keeps the thread as it is; each band below adds 3 to its nice value (0x3F: +12). Raising a
  * priority is still refused. RexSwitchSetCurrentThreadPriority (every guest thread) stays a no-op.
  */
+#if defined(__ANDROID__)
+#ifdef __cplusplus
+extern "C" {
+#endif
+void RexAndroidPinCurrentThread(int performance);
+#ifdef __cplusplus
+}
+#endif
+#endif
+
 static inline bool RexSwitchSetCurrentThreadPriorityOk(int priority) {
   if (priority < REX_SWITCH_PRIO_GUEST || priority > 0x3F) {
     return false;
@@ -205,6 +215,9 @@ static inline bool RexSwitchSetCurrentThreadPriorityOk(int priority) {
   if (priority == REX_SWITCH_PRIO_GUEST) {
     return true;
   }
+#if defined(__ANDROID__)
+  RexAndroidPinCurrentThread(0);
+#endif
   const id_t tid = (id_t)syscall(SYS_gettid);
   errno = 0;
   const int current = getpriority(PRIO_PROCESS, tid);

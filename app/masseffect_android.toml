@@ -162,6 +162,9 @@ masseffect_notify_no_lock = true
 masseffect_lockfree_atomics = true
 # Drop the PhysX warnings the scene emits every frame (~13 % of the main thread otherwise).
 masseffect_physx_no_warnings = true
+# Update each character's dynamic light environment every 2nd frame and adopt v0.3.0 Cinnamon INI savings.
+masseffect_dle_visible_every = 2
+masseffect_ini_override = "Engine.Engine:MaxShadowResolution=256|Engine.Engine:MinShadowResolution=64|Engine.Engine:TimeBetweenPurgingPendingKillObjects=60"
 
 # --- Vulkan command recording ---
 # The ring thread queues every vkCmd* call and a worker thread records them (same commands, same image).
@@ -182,23 +185,26 @@ masseffect_native_raw_microcode = true
 masseffect_native_pm4_fast = true
 masseffect_native_compare_fast = true
 masseffect_native_fast_copy = true
-masseffect_native_fast_copy_verify = 256
+masseffect_native_fast_copy_verify = 0
 masseffect_native_fingerprint_mode = 1
 masseffect_native_dedupe_max_fingerprint = 16384
 masseffect_native_indices_cache = true
 # Self-check of the fast paths above: both versions run for the first N uses and are compared (0 = never).
-masseffect_native_verify_n = 2048
+masseffect_native_verify_n = 0
+masseffect_native_vertex_arena_verify_n = 0
+masseffect_native_draw_cache_verify_n = 0
 
-# --- Hot guest functions replaced by exact native versions (each is checked against the recompiled original) ---
+# --- Hot guest functions replaced by exact native versions (guards off in release Android profile) ---
 masseffect_hot_guest = true
-masseffect_hot_guard_calls = 256
-masseffect_hot_guard_period = 4096
+masseffect_hot_guard_calls = 0
+masseffect_hot_guard_period = 0
 # Audio thread natives with their own switches (not part of masseffect_hot_guest): the XAudio voice resamplers (mono,
 # stereo) and the CRT memset the mixer clears its buffers with. Guards clean on the console (Citadel spacewalk A/B
 # 2026-10-09 after the guard fix 6aa6847; all five reworks together on ru_integ7); docs/best-config.md, night section.
 masseffect_hot_audio_resampler = true
 masseffect_hot_audio_resampler_stereo = true
 masseffect_hot_crt_memset = true
+masseffect_hot_lzo = true
 
 # --- Ring thread CPU per draw (exact, self-checking; docs/ring-cpu-per-draw.md rounds 1 and 2) ---
 # Heavy walk windows 14.1k -> 17.1k draws per second, no verification mismatch on the console.
@@ -269,6 +275,7 @@ masseffect_native_pipelines_shipped_list = "masseffect_prewarm_list.bin"
 # Two threads compile the prewarm list (the second one on a core other than the ring's): the shipped list is done in
 # about half the time.
 masseffect_native_pipelines_prewarm_threads = 2
+masseffect_native_pipelines_prewarm_blocking = true
 # Pipelines specialized by folded constants are compiled in the background; the draw uses the generic pipeline
 # (same image) until they are ready, so folding no longer adds compiles to the frame (docs/cold-start-hitches.md B).
 masseffect_native_pipelines_async_specialized = 2

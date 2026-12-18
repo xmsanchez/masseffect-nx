@@ -21,6 +21,9 @@
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
+#if defined(__ANDROID__)
+#include <rex/thread.h>
+#endif
 
 REXCVAR_DEFINE_BOOL(masseffect_native_deferred_recording, false, "Mass Effect",
                     "Ring thread queues every vkCmd* call and a worker thread records them into the same command "
@@ -198,6 +201,9 @@ void PublishCompact(uint32_t bytes) {
 int32_t g_priority_producer = -1;
 
 void Worker() {
+#if defined(__ANDROID__)
+  rex::thread::PinCurrentThreadToPerformanceCores(true);
+#endif
   uint64_t read = 0;
   uint32_t empty = 0;
   const bool fast = g_fast;

@@ -616,6 +616,11 @@ X_STATUS XThread::Terminate(int exit_code) {
 }
 
 void XThread::Execute() {
+#if REX_PLATFORM_ANDROID
+  if (is_guest_thread()) {
+    rex::thread::PinCurrentThreadToPerformanceCores(true);
+  }
+#endif
   REXSYS_NOISY_DEBUG("Execute thid {} (handle={:08X}, '{}', native={:08X})", thread_id_, handle(),
                      thread_name_, thread_->system_id());
 

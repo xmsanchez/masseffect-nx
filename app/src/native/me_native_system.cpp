@@ -9,6 +9,9 @@
 
 #include "me_native_system.h"
 #include "me_packaged.h"
+#if defined(__ANDROID__)
+#include <rex/thread.h>
+#endif
 #include "me_shader_identity.h"
 #include "me_shader_candidate_policy.h"
 #include "me_native_draw_extent_estimator.h"
@@ -1324,6 +1327,9 @@ class NativeGraphicsSystem final : public rex::system::IGraphicsSystem {
   }
 
   int RingLoop() {
+#if defined(__ANDROID__)
+    rex::thread::PinCurrentThreadToPerformanceCores(true);
+#endif
     uint32_t read = 0;
     uint32_t generation = ring_generation_.load(std::memory_order_acquire);
     namespace partition = me::native::ring_partition;

@@ -108,7 +108,8 @@ fun gameArguments(graphics: GraphicsSettings): List<String> = buildList {
 /**
  * Game cvars for frame generation; nothing when it is off or there is no Lossless.dll ([dllPath] null). The
  * swapchain is made FIFO so the generated frame and the real one are each shown for one refresh (MAILBOX
- * would replace the first with the second).
+ * would replace the first with the second). Runs presentation on its own thread with the Switch-1 1.5 ms
+ * give-up limit disabled so LSFG's blocking waits and FIFO presents do not stall the GPU ring thread.
  */
 fun frameGenerationArguments(settings: FrameGenerationSettings, dllPath: String?): List<String> {
     if (!settings.enabled || dllPath.isNullOrEmpty()) return emptyList()
@@ -119,6 +120,8 @@ fun frameGenerationArguments(settings: FrameGenerationSettings, dllPath: String?
         "--vulkan_allow_present_mode_immediate=false",
         "--vulkan_allow_present_mode_mailbox=false",
         "--vulkan_allow_present_mode_fifo_relaxed=false",
+        "--present_own_thread=true",
+        "--present_thread_wait_media_max_us=0",
     )
 }
 
