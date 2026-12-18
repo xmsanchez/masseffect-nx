@@ -276,6 +276,8 @@ masseffect_native_pipelines_shipped_list = "masseffect_prewarm_list.bin"
 # about half the time.
 masseffect_native_pipelines_prewarm_threads = 2
 masseffect_native_pipelines_prewarm_blocking = true
+# Turnip's serialized Vulkan pipeline cache exceeds the Switch's 64 MB default (~66 MB for the shipped list).
+masseffect_native_pipelines_save_cache_cap_mb = 512
 # Pipelines specialized by folded constants are compiled in the background; the draw uses the generic pipeline
 # (same image) until they are ready, so folding no longer adds compiles to the frame (docs/cold-start-hitches.md B).
 masseffect_native_pipelines_async_specialized = 2

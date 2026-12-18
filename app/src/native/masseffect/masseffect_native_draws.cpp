@@ -14523,8 +14523,16 @@ class DrawsVulkanImpl final : public DrawsVulkan {
     prewarm_blocking_ = REXCVAR_GET(masseffect_native_pipelines_prewarm_blocking);
     // masseffect_native_pipelines_prewarm_threads: every thread claims the next record of the list; the records
     // done are published in order (prewarmed_until_) by PrewarmPublish.
+#if defined(__ANDROID__)
+    const uint32_t hw = std::thread::hardware_concurrency();
+    const uint32_t blocking_threads = std::clamp(hw > 2 ? hw - 2 : 3u, 3u, 6u);
+    const uint32_t threads =
+        prewarm_blocking_ ? blocking_threads
+                          : uint32_t(std::clamp(REXCVAR_GET(masseffect_native_pipelines_prewarm_threads), 1, 3));
+#else
     const uint32_t threads =
         prewarm_blocking_ ? 3u : uint32_t(std::clamp(REXCVAR_GET(masseffect_native_pipelines_prewarm_threads), 1, 3));
+#endif
     prewarm_done_flags_ = std::make_unique<std::atomic<uint8_t>[]>(std::max<size_t>(file_list_.size(), 1));
     for (size_t i = 0; i < file_list_.size(); ++i) prewarm_done_flags_[i].store(0, std::memory_order_relaxed);
     const int ring_core = RexSwitchCurrentCore();
@@ -14573,7 +14581,15 @@ class DrawsVulkanImpl final : public DrawsVulkan {
     // compiled. masseffect_native_pipelines_prewarm_priority asks for another one first. Blocking prewarm: the game
     // is waiting for these threads, so they take the ring's priority (0x2C) and no delay.
     const int32_t wanted = prewarm_blocking_ ? 0x2C : REXCVAR_GET(masseffect_native_pipelines_prewarm_priority);
-    if (wanted >= 0 && RexSwitchSetCurrentThreadPriorityOk(int(wanted))) priority = wanted;
+#if defined(__ANDROID__)
+    // The priority setter pins to the little cores; the loading screen is waiting on these threads, so they use the
+    // big + prime cores instead (the game and ring are idle meanwhile).
+    if (prewarm_blocking_) {
+      rex::thread::PinCurrentThreadToPerformanceCores(true);
+      priority = 0x3B;
+    }
+#endif
+    if (priority < 0 && wanted >= 0 && RexSwitchSetCurrentThreadPriorityOk(int(wanted))) priority = wanted;
     for (const int32_t candidate : {0x3F, 0x3E, 0x3D, 0x3C, 0x3B}) {
       if (priority >= 0) break;
       if (RexSwitchSetCurrentThreadPriorityOk(int(candidate))) {
