@@ -71,4 +71,10 @@
     <string name="framegen_performance">Performance mode</string>
     <string name="framegen_performance_hint">The lighter LSFG model: faster, slightly lower quality.</string>
     <string name="framegen_hint">Bloodframe (MIT) runs the shaders of your Lossless.dll; nothing of Lossless Scaling is included in this app.</string>
+    <string name="ingame_title">Quick settings</string>
+    <string name="ingame_hint">The game keeps running. Swipe left or press B to close.</string>
+    <string name="ingame_resume">Back to the game</string>
+    <string name="ingame_framegen_unavailable">Not running in this session. Turn it on in the launcher (Drivers &amp; LSFG), then start the game again.</string>
+    <string name="ingame_exit">Exit the game</string>
+    <string name="ingame_exit_confirm">Press again to exit (unsaved progress is lost)</string>
 </resources>

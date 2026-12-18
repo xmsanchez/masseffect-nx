@@ -68,5 +68,10 @@
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
         </activity>
+
+        <!-- Saves the in-game menu's overlay changes in the launcher's process (DataStore has one writer). -->
+        <receiver
+            android:name=".data.OverlaySettingsReceiver"
+            android:exported="false" />
     </application>
 </manifest>

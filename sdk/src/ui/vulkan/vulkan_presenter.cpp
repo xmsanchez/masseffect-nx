@@ -2084,9 +2084,16 @@ struct VulkanPresenter::GuestOutputSource {
 Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_drawers) {
 #if REX_PLATFORM_ANDROID
   // UI-thread paints (execute_ui_drawers) stay single: their UI setup must not run twice per tick.
-  const PaintResult result = frame_generator_ && !frame_generator_->failed() && !execute_ui_drawers
-                                 ? PaintWithFrameGeneration()
-                                 : PaintAndPresentImplInner(execute_ui_drawers);
+  bool generate = frame_generator_ && !frame_generator_->failed() && !execute_ui_drawers;
+  if (generate) {
+    const bool paused = FrameGenerator::Paused();
+    if (framegen_was_paused_ && !paused) {
+      frame_generator_->RestartHistory();
+    }
+    framegen_was_paused_ = paused;
+    generate = !paused;
+  }
+  const PaintResult result = generate ? PaintWithFrameGeneration() : PaintAndPresentImplInner(execute_ui_drawers);
 #else
   const PaintResult result = PaintAndPresentImplInner(execute_ui_drawers);
 #endif

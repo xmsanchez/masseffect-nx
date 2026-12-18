@@ -3,23 +3,34 @@ package org.rexglue.masseffect
 import android.os.Bundle
 import android.os.Process
 import android.system.Os
+import android.view.KeyEvent
+import android.view.MotionEvent
+import androidx.lifecycle.Lifecycle
 import org.libsdl.app.SDLActivity
 import org.rexglue.masseffect.data.DeviceStatsReader
 import org.rexglue.masseffect.data.OVERLAY_ALL
 import org.rexglue.masseffect.data.OverlaySettings
+import org.rexglue.masseffect.data.OverlaySettingsReceiver
 import org.rexglue.masseffect.data.locateGameFolder
 import org.rexglue.masseffect.data.validateGpuDriverSelection
 import org.rexglue.masseffect.ui.FpsOverlay
 import org.rexglue.masseffect.ui.LauncherViewModel
 import org.rexglue.masseffect.ui.driverTag
+import org.rexglue.masseffect.ui.ingame.ComposeHostOwner
+import org.rexglue.masseffect.ui.ingame.FrameGenerationState
+import org.rexglue.masseffect.ui.ingame.InGameMenuActions
+import org.rexglue.masseffect.ui.ingame.InGameMenuController
 
 /**
  * Hosts the recompiled game: SDLActivity loads libSDL3.so and libmain.so (whose NEEDED entries pull in
  * librexruntime.so and libc++_shared.so from the same native library folder) and runs its SDL_main.
- * Runs in its own process (":game"), which ends with the activity: see onDestroy.
+ * Runs in its own process (":game"), which ends with the activity: see onDestroy. A swipe from the left edge opens
+ * the in-game menu (InGameMenuController), which sees every input event before SDL.
  */
-class MassEffectActivity : SDLActivity() {
+class MassEffectActivity : SDLActivity(), InGameMenuActions {
     private var fpsOverlay: FpsOverlay? = null
+    private var menu: InGameMenuController? = null
+    private val composeOwner = ComposeHostOwner()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The SDK's GetUserFolder() reads XDG_DATA_HOME: point it at app-private storage (config, cache, logs)
@@ -41,23 +52,53 @@ class MassEffectActivity : SDLActivity() {
             intent?.getIntExtra(EXTRA_OVERLAY_ITEMS, OVERLAY_ALL) ?: OVERLAY_ALL,
             enabled = intent?.getBooleanExtra(EXTRA_SHOW_FPS, false) == true,
         )
-        if (overlay.visible && layout != null) {
-            // The device sensors are only read when one of their lines is shown.
-            val deviceStats = if (overlay.cpu || overlay.gpu || overlay.battery) {
-                DeviceStatsReader(applicationContext, ::gpuBusyNanosOrNull)
-            } else {
-                null
-            }
-            val driverLabel = intent?.getStringExtra(EXTRA_GPU_DRIVER_LABEL)
-            fpsOverlay = FpsOverlay(
-                ::presentedFramesOrNull,
-                deviceStats?.let { it::read },
-                readDriverTag = { driverTag(vulkanDriverStateOrNull(), driverLabel) },
-                items = overlay,
-                generatedFrames = ::generatedFramesOrNull,
-            ).also { it.attach(layout) }
+        // Null when SDLActivity stopped early (libraries that failed to load): it shows its own error then.
+        if (layout == null) return
+        // The device sensors are only read once one of their lines is shown, on the overlay's sampler thread.
+        val deviceStats by lazy { DeviceStatsReader(applicationContext, ::gpuBusyNanosOrNull) }
+        val driverLabel = intent?.getStringExtra(EXTRA_GPU_DRIVER_LABEL)
+        // Created even when hidden: the in-game menu can turn it on.
+        fpsOverlay = FpsOverlay(
+            ::presentedFramesOrNull,
+            { deviceStats.read() },
+            readDriverTag = { driverTag(vulkanDriverStateOrNull(), driverLabel) },
+            initialItems = overlay,
+            generatedFrames = ::generatedFramesOrNull,
+        ).also { it.attach(layout) }
+        composeOwner.create(window.decorView, savedInstanceState)
+        menu = InGameMenuController(this, layout, overlay, actions = this).also { it.attach() }
+    }
+
+    override fun frameGenerationState(): FrameGenerationState =
+        FrameGenerationState.fromNative(frameGenerationStateOrNull())
+
+    override fun pauseFrameGeneration(paused: Boolean) {
+        try {
+            nativeSetFrameGenerationPaused(paused)
+        } catch (_: UnsatisfiedLinkError) {
+            // libmain.so is not loaded yet: frame generation is not running either.
         }
     }
+
+    override fun overlayChanged(overlay: OverlaySettings) {
+        fpsOverlay?.update(overlay)
+        sendBroadcast(OverlaySettingsReceiver.saveIntent(this, overlay))
+    }
+
+    override fun exitGame() {
+        menu?.close()
+        finish()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        menu?.dispatchTouch(event) { super.dispatchTouchEvent(it) } ?: super.dispatchTouchEvent(event)
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        menu?.dispatchKey(event) { super.dispatchKeyEvent(it) } ?: super.dispatchKeyEvent(event)
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        menu?.dispatchGenericMotion(event) { super.dispatchGenericMotionEvent(it) }
+            ?: super.dispatchGenericMotionEvent(event)
 
     /**
      * Hands the launcher's driver to the SDK (vulkan_instance.cpp opens it with libadrenotools). Set before
@@ -79,17 +120,36 @@ class MassEffectActivity : SDLActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        composeOwner.handle(Lifecycle.Event.ON_START)
+    }
+
     override fun onResume() {
         super.onResume()
+        composeOwner.handle(Lifecycle.Event.ON_RESUME)
         fpsOverlay?.start()
     }
 
     override fun onPause() {
+        menu?.close()
         fpsOverlay?.stop()
+        composeOwner.handle(Lifecycle.Event.ON_PAUSE)
         super.onPause()
     }
 
+    override fun onStop() {
+        composeOwner.handle(Lifecycle.Event.ON_STOP)
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        composeOwner.save(outState)
+    }
+
     override fun onDestroy() {
+        composeOwner.handle(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()
         // SDL_main cannot run twice in one process (guest memory and statics stay set up): end the process so the
         // next launch starts clean instead of Android reusing the cached one.
@@ -137,6 +197,20 @@ class MassEffectActivity : SDLActivity() {
         private fun gpuBusyNanosOrNull(): Long? =
             try {
                 nativeGpuBusyNanos()
+            } catch (_: UnsatisfiedLinkError) {
+                null
+            }
+
+        /** Frame generation for the in-game menu (me_android_jni.cpp): 0 off, 1 generating, 2 paused. */
+        @JvmStatic
+        private external fun nativeFrameGenerationState(): Int
+
+        @JvmStatic
+        private external fun nativeSetFrameGenerationPaused(paused: Boolean)
+
+        private fun frameGenerationStateOrNull(): Int? =
+            try {
+                nativeFrameGenerationState()
             } catch (_: UnsatisfiedLinkError) {
                 null
             }

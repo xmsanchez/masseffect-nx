@@ -41,6 +41,10 @@ class FrameGenerator {
 
   // The overlay's counter of generated frames that reached a present (RexPerfGeneratedFrames).
   static void CountPresentedGeneratedFrame();
+  // The in-game menu paused frame generation (RexFrameGenerationSetPaused): present real frames alone.
+  static bool Paused();
+  // After a pause: the next frame only primes the history, so nothing is generated against a stale frame.
+  void RestartHistory() { first_present_ = true; }
 
  private:
   struct SharedImage {

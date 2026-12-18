@@ -91,6 +91,12 @@ The launcher is controlled with the D-pad. Its settings are passed to the game a
 
 The device's controller stands in for the Xbox 360 controller, button for button. Rumble is on (`input_rumble`).
 
+**In-game quick settings:** swipe from the middle of the left screen edge to the right. A panel slides in over the game
+(which keeps running) with the overlay switches, a frame generation on/off switch (when the game was started with LSFG)
+and **Exit the game** (press twice). Use it by touch or with the D-pad, **A** and **B**; while it is open, the
+buttons do not reach the game. Swipe left, press **B** or tap outside the panel to close it. Overlay changes are saved
+for the next launch; graphics settings still need a restart from the launcher.
+
 | Button | Action |
 | :--- | :--- |
 | **A** | Interact / Confirm / Take Cover |

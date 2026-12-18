@@ -563,6 +563,8 @@ class VulkanPresenter final : public Presenter {
   std::array<GeneratedImage, kGuestOutputGeneratedImageCount> generated_images_;
   uint32_t next_generated_image_ = 0;
   uint64_t last_generated_sequence_ = 0;
+  // The in-game menu's pause, as last seen by a paint: resuming restarts the generator's history.
+  bool framegen_was_paused_ = false;
 #endif
   VulkanSubmissionTracker guest_output_image_refresher_submission_tracker_;
   /*

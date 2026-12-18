@@ -34,6 +34,9 @@ REXCVAR_DEFINE_BOOL(framegen_performance, false, "UI/Vulkan",
 
 namespace {
 std::atomic<uint64_t> g_generated_frames{0};
+// Whether a frame generator is working (created and not failed), and the in-game menu's pause request.
+std::atomic<bool> g_framegen_running{false};
+std::atomic<bool> g_framegen_paused{false};
 
 constexpr int32_t kSharedFormatRgba8 = 37;  // VK_FORMAT_R8G8B8A8_UNORM, Bloodframe's shared_format
 constexpr uint64_t kFenceTimeoutNs = 1'000'000'000;
@@ -59,6 +62,19 @@ extern "C" uint64_t RexPerfGeneratedFrames(void) {
   return g_generated_frames.load(std::memory_order_relaxed);
 }
 
+// The in-game menu's frame generation switch (me_android_jni.cpp): paused, real frames are presented alone.
+extern "C" void RexFrameGenerationSetPaused(int paused) {
+  g_framegen_paused.store(paused != 0, std::memory_order_relaxed);
+}
+
+// 0 off (not started, unavailable or failed), 1 generating, 2 paused.
+extern "C" int RexFrameGenerationState(void) {
+  if (!g_framegen_running.load(std::memory_order_relaxed)) {
+    return 0;
+  }
+  return g_framegen_paused.load(std::memory_order_relaxed) ? 2 : 1;
+}
+
 namespace rex::ui::vulkan {
 
 // libbloodframe.so's C API (dlopened: the game links nothing of it) and the device functions the shared
@@ -82,6 +98,10 @@ void FrameGenerator::CountPresentedGeneratedFrame() {
   g_generated_frames.fetch_add(1, std::memory_order_relaxed);
 }
 
+bool FrameGenerator::Paused() {
+  return g_framegen_paused.load(std::memory_order_relaxed);
+}
+
 std::unique_ptr<FrameGenerator> FrameGenerator::Create(const VulkanDevice* vulkan_device) {
   const std::string dll = REXCVAR_GET(framegen_lsfg_dll);
   if (dll.empty()) {
@@ -103,6 +123,8 @@ std::unique_ptr<FrameGenerator> FrameGenerator::Create(const VulkanDevice* vulka
   if (!generator->Initialize()) {
     return nullptr;
   }
+  g_framegen_paused.store(false, std::memory_order_relaxed);
+  g_framegen_running.store(true, std::memory_order_relaxed);
   return generator;
 }
 
@@ -208,6 +230,8 @@ bool FrameGenerator::Initialize() {
 }
 
 FrameGenerator::~FrameGenerator() {
+  g_framegen_running.store(false, std::memory_order_relaxed);
+  g_framegen_paused.store(false, std::memory_order_relaxed);
   const VulkanDevice::Functions& dfn = vulkan_device_->functions();
   const VkDevice device = vulkan_device_->device();
   // Every submission of ours was waited for (Submit); only Bloodframe's own work can still run.
@@ -226,6 +250,7 @@ FrameGenerator::~FrameGenerator() {
 bool FrameGenerator::Fail(const std::string& message) {
   REXLOG_ERROR("[framegen] turned off for this session: {}", message);
   failed_ = true;
+  g_framegen_running.store(false, std::memory_order_relaxed);
   return false;
 }
 

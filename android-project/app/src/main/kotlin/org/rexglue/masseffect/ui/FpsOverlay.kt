@@ -16,14 +16,21 @@ import org.rexglue.masseffect.data.OverlaySettings
  * A plain Android label over the game surface. It is drawn by the system compositor, outside the game's Vulkan
  * renderer, so unlike an ImGui overlay it does not change how the game presents frames. Sampling (the native frame
  * counter and the device's sysfs files) runs on its own background thread; only the finished text reaches the UI.
+ * The items can change while the game runs ([update], from the in-game menu); call everything but the readers on
+ * the UI thread. [readDeviceStats] is only called while a CPU, GPU or battery line is shown.
  */
 class FpsOverlay(
     private val presentedFrames: () -> Long?,
     private val readDeviceStats: (() -> DeviceStats)? = null,
     private val readDriverTag: () -> String? = { null },
-    private val items: OverlaySettings = OverlaySettings(),
+    initialItems: OverlaySettings = OverlaySettings(),
     private val generatedFrames: () -> Long? = { null },
 ) {
+    /** Written on the UI thread, read by the sampler thread. */
+    @Volatile
+    private var items: OverlaySettings = initialItems
+    /** Between [start] and [stop]: the activity is in the foreground. */
+    private var active = false
     private var sampler: HandlerThread? = null
     private var samplerHandler: Handler? = null
     private var label: TextView? = null
@@ -52,8 +59,29 @@ class FpsOverlay(
         label = view
     }
 
+    /** Shows [newItems] from now on: sampling stops while nothing is visible and resumes when something is. */
+    fun update(newItems: OverlaySettings) {
+        items = newItems
+        if (!newItems.visible) {
+            stopSampling()
+            label?.visibility = View.GONE
+        } else if (active && sampler == null) {
+            startSampling()
+        }
+    }
+
     fun start() {
-        stop()
+        active = true
+        stopSampling()
+        if (items.visible) startSampling()
+    }
+
+    fun stop() {
+        active = false
+        stopSampling()
+    }
+
+    private fun startSampling() {
         previous = null
         previousGenerated = null
         val thread = HandlerThread("PerfOverlay").also { it.start() }
@@ -61,7 +89,7 @@ class FpsOverlay(
         samplerHandler = Handler(thread.looper).also { it.post(tick) }
     }
 
-    fun stop() {
+    private fun stopSampling() {
         samplerHandler?.removeCallbacks(tick)
         samplerHandler = null
         sampler?.quitSafely()
@@ -69,13 +97,16 @@ class FpsOverlay(
     }
 
     private fun sample() {
-        val rate = if (items.fps) sampleFrameRate() else null
-        val generated = if (items.fps) sampleGeneratedRate() else null
-        val stats = readDeviceStats?.invoke()
-        val text = overlayText(rate, stats, readDriverTag(), items, generated)
+        val shown = items
+        val rate = if (shown.fps) sampleFrameRate() else null
+        val generated = if (shown.fps) sampleGeneratedRate() else null
+        val stats = if (shown.cpu || shown.gpu || shown.battery) readDeviceStats?.invoke() else null
+        val text = overlayText(rate, stats, readDriverTag(), shown, generated)
         if (text.isEmpty()) return
         label?.let { view ->
             view.post {
+                // The overlay may have been turned off since this sample was taken.
+                if (!items.visible) return@post
                 view.text = text
                 view.visibility = View.VISIBLE
             }
